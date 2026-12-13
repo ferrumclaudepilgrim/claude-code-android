@@ -16,9 +16,11 @@ SURVIVORS=0
 
 fresh_copy() {
   local dst="$1"
-  mkdir -p "$dst/scripts"
-  cp "$REPO_ROOT/install.sh" "$REPO_ROOT/migrate.sh" "$dst/"
-  cp "$REPO_ROOT/scripts/check-sync.sh" "$dst/scripts/"
+  mkdir -p "$dst/scripts" "$dst/native" "$dst/tests"
+  cp "$REPO_ROOT/install.sh" "$REPO_ROOT/migrate.sh" "$REPO_ROOT/install-pinned.sh" "$dst/"
+  cp "$REPO_ROOT/scripts/check-sync.sh" "$REPO_ROOT/scripts/build-native-runtime.sh" "$dst/scripts/"
+  cp "$REPO_ROOT/native/launcher.c" "$REPO_ROOT/native/execpath-shim.c" "$REPO_ROOT/native/LICENSE" "$REPO_ROOT/native/runtime-functions.sh" "$dst/native/"
+  cp "$REPO_ROOT/tests/native-runtime-tests.sh" "$dst/tests/"
 }
 
 rewrite_awk() {
@@ -27,30 +29,18 @@ rewrite_awk() {
   awk "$program" "$file" > "$tmp" && mv "$tmp" "$file"
 }
 
-relative_to_absolute() {
+# Puts a runtime preload back into the generated launcher (public issue #15).
+launcher_adds_preload() {
   rewrite_awk "$1/install.sh" '
-    /  cc_preload=\\\$\(realpath / {
-      print "  cc_preload=\"\\$CC_SETDNS\""
-      skipping=1
-      next
-    }
-    skipping && /  esac/ { skipping=0; next }
-    !skipping { print }
-  '
-}
-
-break_absolute_fallback() {
-  rewrite_awk "$1/install.sh" '
-    /""\) cc_preload="\\\$CC_SETDNS"/ {
-      sub(/cc_preload="\\\$CC_SETDNS"/, "cc_preload=\"./missing-setdns.js\"")
-    }
+    /^export CC_NATIVE_PAYLOAD=/ { print "export BUN_OPTIONS=\"--preload ./setdns.js\\${BUN_OPTIONS:+ \\$BUN_OPTIONS}\"" }
     { print }
   '
 }
 
-remove_realpath_stderr_suppression() {
+# Makes the generated launcher write a DNS helper file again.
+launcher_writes_helper() {
   rewrite_awk "$1/install.sh" '
-    /cc_preload=.*realpath/ { sub(/ 2>\/dev\/null/, "") }
+    /^export CC_NATIVE_PAYLOAD=/ { print ": > \"\\$HOME/.local/share/claude/setdns.js\"" }
     { print }
   '
 }
@@ -69,38 +59,53 @@ shared_staging_path() {
 }
 
 remove_prune_guard() {
-  sed '/printf.*"\\$base".*grep.*continue/d' "$1/install.sh" > "$1/install.sh.rewrite" &&
-    mv "$1/install.sh.rewrite" "$1/install.sh"
+  rewrite_awk "$1/native/launcher.c" '
+    /if \(!version_name\(entry->d_name\)\|\|strcmp/ {
+      sub(/!version_name\(entry->d_name\)\|\|/, "")
+    }
+    { print }
+  '
+}
+
+lose_embedded_argv0() {
+  rewrite_awk "$1/native/launcher.c" '
+    /  execv\(payload,argv\);/ { print "  argv[0]=(char *)\"claude\";" }
+    { print }
+  '
+}
+
+lose_execpath_preload() {
+  rewrite_awk "$1/native/launcher.c" '
+    /setenv\("LD_PRELOAD",EXEC_SHIM,1\)/ {
+      sub(/setenv\("LD_PRELOAD",EXEC_SHIM,1\)/, "setenv(\"LD_PRELOAD\",\"\",1)")
+    }
+    { print }
+  '
 }
 
 probe_guard_to_bare() {
   local file
   for file in "$1/install.sh" "$1/migrate.sh"; do
     rewrite_awk "$file" '
-      /^if HOME="\$ST_HOME".*"\$ST_ERR"; then$/ {
-        line=$0
-        sub(/^if /, "", line)
-        sub(/; then$/, "", line)
-        print line
-        print "ST_RC=$?"
-        skipping=1
+      /^if smoke_test "\$STAGED_BINARY"; then$/ {
+        print "smoke_test \"$STAGED_BINARY\""
+        print "if [ \"$?\" -eq 0 ]; then"
         next
       }
-      skipping && /^fi$/ { skipping=0; next }
-      !skipping { print }
+      { print }
     '
   done
 }
 
 timeout_as_crash() {
-  sed '/st_elapsed.*-ge.*st_limit.*return 2/s/return 2/return 1/' \
+  sed '/elapsed.*-lt.*limit.*return 2/s/return 2/return 1/' \
     "$1/install.sh" > "$1/install.sh.rewrite" &&
     mv "$1/install.sh.rewrite" "$1/install.sh"
 }
 
 remove_stale_sweep() {
   rewrite_awk "$1/install.sh" '
-    /    # A SIGKILL during download/ { skipping=1; next }
+    /    cleanup_now=/ { skipping=1; next }
     skipping && /    done/ { skipping=0; next }
     !skipping { print }
   '
@@ -113,12 +118,14 @@ install_only_edit() {
   '
 }
 
-remove_crash_aware_final_verification() {
-  rewrite_awk "$1/install.sh" '
-    /elif \[ "\$\{ST_CRASHED:-0\}" = 1 \]; then/ { skipping=1; next }
-    skipping && /^else$/ { skipping=0 }
-    !skipping { print }
-  '
+nonzero_smoke_as_healthy() {
+  local file
+  for file in "$1/install.sh" "$1/migrate.sh"; do
+    rewrite_awk "$file" '
+      /\[ "\$rc" -eq 0 \] && return 0/ { sub(/-eq 0/, "-ge 0") }
+      { print }
+    '
+  done
 }
 
 run_wrapper_check() {
@@ -131,8 +138,184 @@ run_installer_check() {
     "$1/install.sh" "$1/migrate.sh"
 }
 
+run_routing_check() {
+  "$BASH_BIN" "$REPO_ROOT/tests/installer-routing-tests.sh" \
+    "$1/install.sh" "$1/migrate.sh" "$1/install-pinned.sh"
+}
+
+# The npm-link route is how a pinned install looks when only the claude link remains.
+drop_migrate_npm_link_route() {
+  rewrite_awk "$1/migrate.sh" '
+    index($0, "elif [ -L \"$BINLINK\" ] && readlink \"$BINLINK\"") == 1 { skip=1; next }
+    skip { skip=0; next }
+    { print }'
+}
+
+# A stopped migration must still say where the backup is.
+drop_migrate_backup_hint() {
+  rewrite_awk "$1/migrate.sh" '
+    !done && index($0, "if [ -n \"${BACKUP_DIR:-}\" ]") { sub(/if .*; then$/, "if false; then"); done=1 }
+    { print }'
+}
+
+run_prompt_check() {
+  "$BASH_BIN" "$REPO_ROOT/tests/installer-prompt-tests.sh"     "$1/install.sh" "$1/migrate.sh"
+}
+
+# A closed input stream at a question must cancel, never answer yes.
+eof_taken_as_yes() {
+  local f
+  for f in "$1/install.sh" "$1/migrate.sh"; do
+    rewrite_awk "$f" '
+      index($0, "IFS= read -r answer <&\"${CC_IN:-0}\" || cc_cancelled") { sub(/\|\| cc_cancelled$/, "|| answer=y") }
+      { print }'
+  done
+}
+
+# Enter alone must never answer a question.
+enter_takes_yes() {
+  local f
+  for f in "$1/install.sh" "$1/migrate.sh"; do
+    rewrite_awk "$f" '
+      index($0, "Answer y or n, or ? for details.") { print "      \047\047) answer=y ;;"; next }
+      { print }'
+  done
+}
+
+# The pinned installer's questions must not treat Enter as an answer either.
+pinned_enter_is_no() {
+  rewrite_awk "$1/install-pinned.sh" '
+    index($0, "*) echo \"  Answer y or n.\" ;;") { print "      *) return 1 ;;"; next }
+    { print }'
+}
+
+# A refresh must check for a newer release after it publishes the launcher.
+drop_refresh_update_check() {
+  rewrite_awk "$1/install.sh" '
+    index($0, "then cc_refresh_update_check; fi") { next }
+    { print }'
+}
+
+# A failed update check after a refresh must not fail the refresh.
+refresh_check_failure_fatal() {
+  rewrite_awk "$1/install.sh" '
+    index($0, "\"${WRAPPER:?}\" --update-now --version || rc=$?") { sub(/ \|\| rc=\$\?/, "") }
+    { print }'
+}
+
+# A refresh must report the version it read back, not the first call's result.
+refresh_trusts_first_call() {
+  rewrite_awk "$1/install.sh" '
+    $0 == "  elif [ \"$after_num\" != \"$before_num\" ] \\" { sub(/elif \[/, "elif [ \"$rc\" -eq 0 ] \\&\\& [") }
+    { print }'
+}
+
+# Only the version number decides whether an update happened.
+refresh_compares_whole_output() {
+  rewrite_awk "$1/install.sh" '
+    index($0, "if ! after_out=\"$(CC_SKIP_UPDATE_CHECK=1 \"$WRAPPER\" --version 2>/dev/null)\"") { sub(/2>\/dev\/null/, "2>\\&1") }
+    index($0, "if [ \"$after_num\" != \"$before_num\" ]; then") { sub(/\$after_num\" != \"\$before_num/, "$after_out\" != \"$VER") }
+    { print }'
+}
+
+# An older version afterwards is not an update.
+refresh_older_is_update() {
+  rewrite_awk "$1/install.sh" '
+    index($0, "| sort -V | tail -n 1)") { sub(/= "\$after_num" \]/, "!= \"\" ]") }
+    { print }'
+}
+
+# Versions compare by number, not as text.
+refresh_sorts_as_text() {
+  rewrite_awk "$1/install.sh" '
+    index($0, "| sort -V | tail -n 1)") { sub(/sort -V/, "sort") }
+    { print }'
+}
+
+# An inherited REFRESH=1 must not skip a new install's questions.
+refresh_inherited() {
+  rewrite_awk "$1/install.sh" '
+    $0 == "REFRESH=0" { next }
+    { print }'
+}
+
+# Termux:API must stay out of the developer-tools set.
+termux_api_in_dev_set() {
+  local f
+  for f in "$1/install.sh" "$1/migrate.sh"; do
+    rewrite_awk "$f" '
+      index($0, "CC_DEV_PKGS=\"") == 1 { sub(/tmux"$/, "tmux termux-api\"") }
+      { print }'
+  done
+}
+
+# An optional package failure must not hide the retry command.
+drop_dev_retry() {
+  local f
+  for f in "$1/install.sh" "$1/migrate.sh"; do
+    rewrite_awk "$f" '
+      index($0, "To retry the developer tools:") { next }
+      { print }'
+  done
+}
+
+# A merge must never run without a settings backup first.
+drop_settings_backup() {
+  local f
+  for f in "$1/install.sh" "$1/migrate.sh"; do
+    rewrite_awk "$f" '
+      index($0, "cc_backup_settings \"$SF\" || fail") == 1 { next }
+      { print }'
+  done
+}
+
+# The installer's final check must ask the launcher to skip its update.
+final_check_without_skip_flag() {
+  local f
+  for f in "$1/install.sh" "$1/migrate.sh"; do
+    rewrite_awk "$f" '
+      $0 == "  VER=\"$(CC_SKIP_UPDATE_CHECK=1 CC_RECORDS_DIR=\"$CC_RECORDS_SAVED\" \"${WRAPPER:?}\" --version 2>&1)\" || rc=$?" { print "  VER=\"$(CC_RECORDS_DIR=\"$CC_RECORDS_SAVED\" \"${WRAPPER:?}\" --version 2>&1)\" || rc=$?"; next }
+      { print }'
+  done
+}
+
+launcher_published_before_check() {
+  local f
+  for f in "$1/install.sh" "$1/migrate.sh"; do
+    rewrite_awk "$f" '
+      index($0, "cc_final_check || { rm -f \"$WRAPPER\" || true; cc_other_paths; fail") == 1 { held = $0; next }
+      { print }
+      held != "" && index($0, "mv -Tf \"$WRAPPER\" \"$WRAPPER_DEST\"") == 1 { print held; held = "" }'
+  done
+}
+
+# The launcher must honor that skip flag.
+skip_flag_ignored() {
+  rewrite_awk "$1/install.sh" '
+    index($0, "CC_SKIP_UPDATE_CHECK:-}\" = 1 ] && should_check=0") { next }
+    { print }'
+}
+
+# Ctrl+C during the launch-time update must clean up and retry, not just die.
+drop_update_skip_trap() {
+  rewrite_awk "$1/install.sh" '
+    index($0, "cc_say \"update skipped, retry in 1h\"; exit 130") { next }
+    { print }'
+}
+
+# Status lines are for a person at a terminal, never for pipes.
+status_lines_always_on() {
+  rewrite_awk "$1/install.sh" '
+    !done && $0 == "cc_tell=0" { print "cc_tell=1"; done=1; next }
+    { print }'
+}
+
 run_sync_check() {
   (cd "$1" && "$BASH_BIN" scripts/check-sync.sh)
+}
+
+run_native_check() {
+  "$BASH_BIN" "$1/tests/native-runtime-tests.sh"
 }
 
 run_mutation() {
@@ -171,17 +354,39 @@ run_mutation() {
   VERDICTS[index]="$verdict"
 }
 
-run_mutation "relative preload reverted to absolute" "install.sh" "wrapper fails" relative_to_absolute run_wrapper_check
-run_mutation "absolute fallback broken" "install.sh" "wrapper fails" break_absolute_fallback run_wrapper_check
-run_mutation "realpath stderr suppression removed" "install.sh" "wrapper fails" remove_realpath_stderr_suppression run_wrapper_check
+run_mutation "launcher adds a runtime preload" "install.sh" "wrapper fails" launcher_adds_preload run_wrapper_check
+run_mutation "launcher writes a DNS helper" "install.sh" "wrapper fails" launcher_writes_helper run_wrapper_check
 run_mutation "update lock removed" "install.sh" "wrapper fails" remove_update_lock run_wrapper_check
 run_mutation "per-process staging path shared" "install.sh" "wrapper fails" shared_staging_path run_wrapper_check
-run_mutation "prune version-name guard removed" "install.sh" "wrapper fails" remove_prune_guard run_wrapper_check
+run_mutation "prune version-name guard removed" "native/launcher.c" "native behavior fails" remove_prune_guard run_native_check
+run_mutation "embedded argv0 lost" "native/launcher.c" "native behavior fails" lose_embedded_argv0 run_native_check
+run_mutation "execpath preload omitted" "native/launcher.c" "native behavior fails" lose_execpath_preload run_native_check
 run_mutation "installer probe guard made bare" "install.sh+migrate.sh" "installer fails" probe_guard_to_bare run_installer_check
-run_mutation "timed-out probe classified as crash" "install.sh" "wrapper fails" timeout_as_crash run_wrapper_check
+run_mutation "timed-out probe classified as crash" "install.sh" "installer fails" timeout_as_crash run_installer_check
 run_mutation "stale staging sweep removed" "install.sh" "wrapper fails" remove_stale_sweep run_wrapper_check
 run_mutation "launcher edit applied to install only" "install.sh" "check-sync fails" install_only_edit run_sync_check
-run_mutation "crash-aware final verification removed" "install.sh" "installer fails" remove_crash_aware_final_verification run_installer_check
+run_mutation "pinned npm-link route dropped" "migrate.sh" "routing fails" drop_migrate_npm_link_route run_routing_check
+run_mutation "stopped-migration backup hint dropped" "migrate.sh" "routing fails" drop_migrate_backup_hint run_routing_check
+run_mutation "closed input taken as yes" "install.sh+migrate.sh" "prompts fail" eof_taken_as_yes run_prompt_check
+run_mutation "Enter alone taken as yes" "install.sh+migrate.sh" "prompts fail" enter_takes_yes run_prompt_check
+run_mutation "pinned question treats Enter as no" "install-pinned.sh" "routing fails" pinned_enter_is_no run_routing_check
+run_mutation "refresh update check dropped" "install.sh" "routing fails" drop_refresh_update_check run_routing_check
+run_mutation "failed update check fails the refresh" "install.sh" "routing fails" refresh_check_failure_fatal run_routing_check
+run_mutation "refresh trusts the first call over the version read back" "install.sh" "routing fails" refresh_trusts_first_call run_routing_check
+run_mutation "inherited REFRESH is kept" "install.sh" "routing fails" refresh_inherited run_routing_check
+run_mutation "refresh compares whole output, warnings included" "install.sh" "routing fails" refresh_compares_whole_output run_routing_check
+run_mutation "refresh calls an older version an update" "install.sh" "routing fails" refresh_older_is_update run_routing_check
+run_mutation "refresh compares versions as text" "install.sh" "routing fails" refresh_sorts_as_text run_routing_check
+run_mutation "termux-api added to the dev set" "install.sh+migrate.sh" "prompts fail" termux_api_in_dev_set run_prompt_check
+run_mutation "dev retry command dropped" "install.sh+migrate.sh" "prompts fail" drop_dev_retry run_prompt_check
+run_mutation "settings backup before merge dropped" "install.sh+migrate.sh" "prompts fail" drop_settings_backup run_prompt_check
+run_mutation "final check without the skip flag" "install.sh+migrate.sh" "prompts fail" final_check_without_skip_flag run_prompt_check
+run_mutation "launcher published before its check" "install.sh+migrate.sh" "routing fails" launcher_published_before_check run_routing_check
+run_mutation "launcher published before its check" "install.sh+migrate.sh" "prompts fail" launcher_published_before_check run_prompt_check
+run_mutation "launcher ignores the skip flag" "install.sh" "wrapper fails" skip_flag_ignored run_wrapper_check
+run_mutation "update skip cleanup dropped" "install.sh" "wrapper fails" drop_update_skip_trap run_wrapper_check
+run_mutation "update status shown when piped" "install.sh" "wrapper fails" status_lines_always_on run_wrapper_check
+run_mutation "nonzero initialization accepted as healthy" "install.sh+migrate.sh" "installer fails" nonzero_smoke_as_healthy run_installer_check
 
 run_exit_semantics_check() {
   local name="$1" expected="$2" runner="$3"
@@ -220,7 +425,7 @@ release_preflight_exits_two() {
   local dir="$1"
   cp "$REPO_ROOT/tests/device-release-runner.sh" "$dir/"
   PATH="$dir/bin:$PATH" HOME="$dir/home" CC_MATRIX_OUT="$dir/out" \
-    "$BASH_BIN" "$dir/device-release-runner.sh" fresh-gate test-device
+    "$BASH_BIN" "$dir/device-release-runner.sh" fresh-install test-device
 }
 
 run_exit_semantics_check "selected evidence FAIL returns nonzero" 1 verify_failure_exits_one

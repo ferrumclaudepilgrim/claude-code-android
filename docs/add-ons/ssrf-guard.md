@@ -36,7 +36,7 @@ If no block rule matches, the hook exits 0 (allow). That result is not proof the
 
 ## Installation
 
-The canonical script lives at [`examples/ssrf-guard.sh`](../../examples/ssrf-guard.sh) in this repository. Copy or download it into your Claude Code hooks directory.
+The script is at [`examples/ssrf-guard.sh`](../../examples/ssrf-guard.sh) in this repository. Copy or download it into your Claude Code hooks directory.
 
 **This hook requires Bash, `jq`, and Node.js.** Node is a dependency of this optional example, not of the native Claude installation. In ordinary Termux, add the packages if needed:
 
@@ -67,7 +67,7 @@ chmod +x ~/.claude/hooks/ssrf-guard.sh
 
 ### 2. Register in settings.json
 
-Merge this entry into your existing project `.claude/settings.json` or personal `~/.claude/settings.json`; retain other settings. Explicit `bash` avoids the direct-script shebang problem on native Path A:
+Merge this entry into your existing project `.claude/settings.json` or personal `~/.claude/settings.json`; retain other settings. Explicit `bash` also works with older Path A launchers (2.9.1 to 2.9.5), which could not run `#!/usr/bin/env` scripts directly:
 
 ```json
 {
@@ -126,8 +126,8 @@ The script's WebSearch rule can reject normal prose containing a URL because it 
 
 ## The Script
 
-See [`examples/ssrf-guard.sh`](../../examples/ssrf-guard.sh) for the canonical implementation.
+See [`examples/ssrf-guard.sh`](../../examples/ssrf-guard.sh) for the full script.
 
 ---
 
-*Documentation reviewed: 2026-10-25. The executable example is unchanged; no new device tests were performed.*
+*Last reviewed 2026-12-07 (docs only, no new phone tests). The example script is unchanged.*

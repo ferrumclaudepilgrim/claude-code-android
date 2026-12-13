@@ -5,7 +5,7 @@ set -euo pipefail
 #
 # Usage:
 #   source fingerprint-gate.sh
-#   require_fingerprint || exit 1
+#   require_fingerprint || exit 2
 #
 # Requires: jq (pkg install jq) and termux-api (pkg install termux-api)
 # Also requires the Termux:API companion app installed from F-Droid.
@@ -47,7 +47,7 @@ require_fingerprint() {
 #   if [ -f "$PREFIX/tmp/fp-approved" ] && [ "$(find $PREFIX/tmp/fp-approved -mmin -5)" ]; then
 #     echo "Recently approved, skipping fingerprint." >&2
 #   else
-#     require_fingerprint || exit 1
+#     require_fingerprint || exit 2
 #   fi
 write_sentinel() {
   local sentinel_path="${1:?Usage: write_sentinel <path>}"

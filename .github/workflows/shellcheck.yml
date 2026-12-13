@@ -11,13 +11,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install test dependencies
-        run: sudo apt-get update && sudo apt-get install -y jq shellcheck
+        run: sudo apt-get update && sudo apt-get install -y jq shellcheck gcc
 
       - name: Check shell syntax
-        run: bash -n install.sh install-pinned.sh migrate.sh tests/*.sh scripts/*.sh examples/*.sh
+        run: |
+          for script in install.sh install-pinned.sh migrate.sh tests/*.sh scripts/*.sh examples/*.sh native/runtime-functions.sh; do
+            bash -n "$script" || exit
+          done
 
       - name: Run ShellCheck
-        run: shellcheck --severity=warning install.sh install-pinned.sh migrate.sh tests/*.sh scripts/*.sh examples/*.sh
+        run: shellcheck --shell=bash --severity=warning install.sh install-pinned.sh migrate.sh tests/*.sh scripts/*.sh examples/*.sh native/runtime-functions.sh
 
       - name: Check install.sh / migrate.sh sync
         run: bash scripts/check-sync.sh
@@ -25,11 +28,23 @@ jobs:
       - name: Check repository metadata consistency
         run: bash scripts/check-metadata.sh
 
+      - name: Check embedded native runtime and generated sources
+        run: bash scripts/check-native-runtime.sh
+
+      - name: Test native execution routing and retention
+        run: bash tests/native-runtime-tests.sh
+
       - name: Test generated wrapper
         run: bash tests/wrapper-update-tests.sh
 
       - name: Test installer smoke classification
         run: bash tests/installer-smoke-tests.sh
+
+      - name: Test installer routing and recovery messages
+        run: bash tests/installer-routing-tests.sh
+
+      - name: Test installer questions, package choices and endings
+        run: bash tests/installer-prompt-tests.sh
 
       - name: Test SSRF guard
         run: bash tests/ssrf-guard-tests.sh

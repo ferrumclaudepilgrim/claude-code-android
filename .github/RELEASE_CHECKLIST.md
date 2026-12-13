@@ -15,7 +15,7 @@ This checklist is for a maintainer preparing an approved staging snapshot for th
 - [ ] Shell syntax and ShellCheck pass.
 - [ ] `scripts/check-sync.sh` passes.
 - [ ] `scripts/check-metadata.sh` passes.
-- [ ] Wrapper, installer, SSRF, and mutation suites pass on Linux.
+- [ ] Native runtime, wrapper, installer, SSRF, and mutation checks pass on Linux.
 - [ ] Internal links pass; external-link warnings have been reviewed.
 
 ## Device checks

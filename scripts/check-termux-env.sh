@@ -173,7 +173,8 @@ else
 fi
 
 # --- 9. Storage ---
-FREE_MB="$(df -m "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+# Termux's df has no -m; -P keeps each filesystem on one line.
+FREE_MB="$(df -P -k "$HOME" 2>/dev/null | awk 'NR==2 && $4 ~ /^[0-9]+$/ {print int($4 / 1024)}')"
 if [ -n "$FREE_MB" ] && [ "$FREE_MB" -ge 500 ] 2>/dev/null; then
   row 9 "Storage free" PASS "${FREE_MB}M available in \$HOME"
 else

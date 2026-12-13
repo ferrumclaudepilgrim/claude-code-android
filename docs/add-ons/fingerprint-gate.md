@@ -137,7 +137,7 @@ Splitting a string with `set --` is not a shell parser. A Git credential helper 
 
 ### Step 3: Register the hook in Claude Code settings
 
-Merge this hook entry into your existing settings; do not replace unrelated settings. Use an explicit `bash` interpreter on Path A, where the native launcher unsets Termux's execution preload:
+Merge this hook entry into your existing settings; do not replace unrelated settings. The explicit `bash` interpreter also works with older Path A launchers (2.9.1 to 2.9.5), which could not run `#!/usr/bin/env` scripts directly:
 
 **`~/.claude/settings.json`**
 
@@ -202,4 +202,4 @@ Hooks run in a subprocess. The `termux-fingerprint` binary needs to be on PATH i
 
 ---
 
-*Documentation reviewed: 2026-10-25. No new device, biometric, or hook-failure tests were performed.*
+*Last reviewed 2026-12-07 (docs only, no new phone tests).*

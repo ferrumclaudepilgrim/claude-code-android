@@ -11,7 +11,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-8%2B-brightgreen.svg" alt="Android 8+">
-  <img src="https://img.shields.io/badge/Repo-2.9.5-blue.svg" alt="Repository version 2.9.5">
+  <img src="https://img.shields.io/badge/Repo-3.0.0-blue.svg" alt="Repository version 3.0.0">
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 
 <a id="before-you-start"></a>
 
-**Before you start:** you need [Termux from F-Droid or GitHub](https://github.com/termux/termux-app#installation) (not Google Play), a 64-bit phone (once Termux is open, `uname -m` should print `aarch64`), and a Claude subscription or Console/API account. Full list: [prerequisites](docs/install.md#prerequisites).
+**Before you start:** you need [Termux from F-Droid or GitHub](https://github.com/termux/termux-app#installation). Path A won't run in the Google Play version of Termux ([what to do instead](docs/troubleshooting.md#termux-from-google-play-has-issues)). You also need a 64-bit phone (once Termux is open, `uname -m` should print `aarch64`) and a Claude subscription or Console/API account. Full list: [prerequisites](docs/install.md#prerequisites).
 
 Open Termux and run:
 
@@ -40,7 +40,7 @@ claude
 Want to read the script before it runs? Open [`install.sh`](install.sh) here, or run `less install.sh` after the first command.
 
 > [!IMPORTANT]
-> **Android 8, 9, or 10?** Run the same two commands with [`install-pinned.sh`](install-pinned.sh) in place of `install.sh`, or use [Path B](docs/install.md#path-b-proot-distro-ubuntu).
+> **Android 8 or 10?** Since 3.0.0, the same two commands work on the Android 8 and 10 phones tested, the Galaxy S7 and Moto G7 Power. Other Android 8 and 10 phones, and Android 9, haven't been tested yet. **Already on the old pinned `2.1.112`?** Run [`migrate.sh`](docs/install.md#upgrading-from-a-pinned-v2x-install) instead; it keeps your chats, login and settings.
 
 > [!TIP]
 > **Need a hand?** Start with [troubleshooting and recovery](#troubleshooting-and-recovery), or the [FAQ](docs/faq.md) for common install questions.
@@ -56,11 +56,9 @@ Path A is the quickest and lightest way to run Claude Code on your phone. Instal
 "Native" means it runs on your phone, not on a remote machine. Anthropic doesn't publish an Android version, so Path A runs their official Linux version through a small Termux compatibility layer that this repo sets up and keeps updated ([upstream issue](https://github.com/anthropics/claude-code/issues/50270)).
 
 <details>
-<summary><strong>How updates work, and the DNS tradeoff</strong></summary>
+<summary><strong>How updates work</strong></summary>
 
 The `claude` command this repo installs (the launcher) checks for a new Claude Code once a day. It checks new versions for startup crashes, keeps a previous one as a backup when available, and tries saved versions if a startup check detects a crash. It cannot recover without a usable saved version or catch every failure during use. To check right away, run `claude --update-now`.
-
-Path A also points Claude Code's DNS resolver at Google's `8.8.8.8` and `8.8.4.4` by default to avoid a known connection hang. Lookups using that resolver go to Google instead of your VPN's or Pi-hole's DNS server; that does not mean they bypass your VPN tunnel. The rest of your phone is unchanged. [Why, and how to change it](docs/security-model.md#path-a-forces-google-dns-for-claude-codes-own-lookups).
 
 </details>
 
@@ -115,7 +113,7 @@ The point: with the right, and fairly cheap, Android device, anybody can run com
 Compatibility comes from real phones, not Android version numbers.
 
 - Current Path A runs on the Pixel 10 Pro, Pixel 6, and Galaxy S26 Ultra.
-- The Moto G7 Power (Android 10) and Galaxy S7 (Android 8) can't run the current version and use the pinned fallback, an older Claude Code (`2.1.112`) that stays put. Path B works on both.
+- Since 3.0.0 it also runs on the Moto G7 Power (Android 10) and Galaxy S7 (Android 8), which used to need the pinned fallback. Path B works on both.
 - Path C works on the Pixel 6 and Pixel 10 Pro (Android 17).
 
 Dates, saved results, and community reports: **[Device compatibility and evidence](docs/device-compatibility.md)**. Tested another phone? [Send a device report](https://github.com/ferrumclaudepilgrim/claude-code-android/issues/new?template=device_report.yml).
@@ -132,7 +130,6 @@ What can actually go wrong:
 - With storage access plus internet access, it can upload your photos, downloads, or documents.
 - Termux:API permissions (SMS, location, microphone, notifications) stay open to everything in Termux until you turn them off in Android settings.
 - ADB lets it tap, type, and take screenshots in many other apps, and wireless debugging opens a port other devices on your Wi-Fi can reach.
-- Path A points Claude Code's DNS resolver at Google by default, so lookups using it skip your VPN's or Pi-hole's DNS server. That does not mean they bypass your VPN tunnel.
 - Path A trusts this repo's launcher to download and patch each new Claude Code for you. It checks that the download arrived intact, but it can't prove the source wasn't tampered with.
 
 Start safe:
@@ -170,7 +167,7 @@ Built on and assisted by:
 
 - **Claude Code** by [Anthropic](https://www.anthropic.com): [anthropics/claude-code](https://github.com/anthropics/claude-code)
 - **Termux** and its [glibc-packages](https://github.com/termux/glibc-packages), which provide the Android terminal and compatibility components used by Path A
-- **gtbuchanan's patched-binary approach**, first shared on [anthropics/claude-code#50270](https://github.com/anthropics/claude-code/issues/50270#issuecomment-4467292215) and extended here with verification, update, rollback, and recovery behavior
+- **gtbuchanan's patched-binary approach**, first shared on [anthropics/claude-code#50270](https://github.com/anthropics/claude-code/issues/50270#issuecomment-4467292215) and extended here with verification, update, rollback, and recovery behavior. Since 3.0.0, Path A also uses his MIT-licensed execpath shim; [source and license](native/README.md).
 - **Google ARTEMIS**: [google/artemis](https://github.com/google/artemis), Google's open-source Android automation agent, now the controller in my lab experiments
 - **OpenAI Codex**: [openai/codex](https://github.com/openai/codex) (Don't judge me. You can't be model dependent!)
 
@@ -194,9 +191,15 @@ Found a bug, tested another phone, or improved a workaround?
 
 ## From the Maintainer
 
-Ferrum_Flux_Fenice here, aka Erin. I use Path A on my own phone. The pushes have slowed mostly because the setup has become stable, but I am still trying to make this a lasting repository that helps people run the real tool, understand the compromises, and recover when Android or an upstream release behaves differently.
+Ferrum_Flux_Fenice again. This update is a mix of three things:
 
-If something is broken or you have evidence from another device, open an issue or pull request. I enjoy putting time forward, learning, and helping others. I maintain this alone and I am not a security professional, so treat the documentation as evidence-backed guidance rather than a canonical guarantee; verify what matters for your own phone and data.
+1. A focus on informed choices: the installer explains its plan, asks before installing extras, and needs a deliberate y or n.
+2. Current Claude Code running natively again on Android 8 and 10.
+3. Expanded Android Virtualization Framework (AVF) documentation.
+
+This started as a way to have fun and learn. It has done both, and then some. I'll keep maintaining it and do my best to keep it up to date. The lessons from this project and my other work have become my career and my passion, and I'm grateful for that.
+
+Have fun, build safely, and open an issue or PR if you have something to contribute.
 
 [@ferrumclaudepilgrim](https://github.com/ferrumclaudepilgrim) · Ferrum_Flux_Fenice · Erin
 

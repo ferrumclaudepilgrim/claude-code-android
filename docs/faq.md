@@ -26,13 +26,13 @@ Use [Termux package download failures](troubleshooting.md#termux-package-downloa
 
 **Choose `N` or `O` to keep a configuration you already use; choose `D` if you want to compare it first.** `Y` or `I` replaces it with the package maintainer's version. `Z` opens a shell for inspection.
 
-The prompt means an installed configuration file differs from the package's copy. On a genuinely fresh Termux install, the maintainer's version is a reasonable starting point. The installer's fresh/existing question chooses its configuration policy; see [the two installer questions](install.md#step-1-run-installsh).
+The prompt means an installed configuration file differs from the package's copy. On a genuinely fresh Termux install, the maintainer's version is a reasonable starting point. The installer keeps your existing config files, so it does not stop at this prompt; see [the installer questions](install.md#step-1-run-installsh).
 
 ### Which packages should I install after `install.sh`?
 
-**Start with the packages the installer supplies; add tools when your project needs them.** Its optional common-tool set includes Git, Python, compilers, and the Termux:API command package. Installing that command package does not install its Android companion or grant new permissions, but existing companion permissions may already be usable.
+**Start with the packages the installer supplies; add tools when your project needs them.** Its developer tools include Git, Python, compilers and PDF tools. The Termux:API command package is a separate question. Installing it does not install its Android companion or grant new permissions, but existing companion permissions may already be usable.
 
-The manual list leaves Termux:API out; the current installer bundle still includes it. For an explicit choice, answer No to the bundle and add only the tools you need. See [Recommended Common Packages](install.md#recommended-common-packages) list and [optional Android builder guides](add-ons/README.md#build-with-android).
+See the [Recommended Common Packages](install.md#recommended-common-packages) list and [optional Android builder guides](add-ons/README.md#build-with-android).
 
 <a id="which-install-do-i-have-pinned-or-the-native-v29x-setup"></a>
 
@@ -48,7 +48,7 @@ The manual list leaves Termux:API out; the current installer bundle still includ
 
 ### Which installation path should I use?
 
-**Start with Path A on a newer ARM64 phone; on Android 8–10, use the pinned fallback or Path B.** Path B supplies Ubuntu inside Termux. Path C is an experimental Debian VM available only when your Android build exposes it.
+**Start with Path A; since 3.0.0 that includes Android 8 and 10.** Path B supplies Ubuntu inside Termux. Path C is an experimental Debian VM available only when your Android build exposes it.
 
 Compare the tradeoffs in [Choose your path](install.md#choose-your-path), then [check the evidence for your phone](device-compatibility.md). Android version alone does not establish compatibility.
 
@@ -62,13 +62,13 @@ See [AVF device requirements](avf-guide.md#device-requirements) and the dated [d
 
 **Use the Path A installer to set these up together.** It adapts Anthropic's Linux ARM64 binary to Termux's different runtime libraries. The program runs on the phone, but the compatibility layer is not official Android support.
 
-The [Path A guide](install.md#path-a-native-termux) explains the binary patch, launcher, and DNS tradeoff.
+The [Path A guide](install.md#path-a-native-termux) explains the binary patch and the launcher.
 
 <a id="i-set-up-path-a-with-an-older-version-of-this-repo-how-do-i-move-to-v290"></a>
 
 ### I have an older pinned install. Should I migrate?
 
-**Check your phone's evidence before migrating.** The older lab phones still needed pinned Claude Code `2.1.112`. On a compatible phone, follow [Upgrading from a pinned v2.x install](install.md#upgrading-from-a-pinned-v2x-install), which backs up state before replacing the install.
+**Usually yes, including on Android 8 and 10 since 3.0.0.** Follow [Upgrading from a pinned v2.x install](install.md#upgrading-from-a-pinned-v2x-install), which backs up state before replacing the install. If the new version fails its startup check on your phone, migration stops and keeps the pin.
 
 A migration is different from a routine launcher refresh. Keep the backup and its restore instructions until you have confirmed your own setup works.
 
@@ -90,7 +90,9 @@ Start with [sign-in troubleshooting](troubleshooting.md#oauth--authentication-fa
 
 ## Versions and Updates
 
-### Why do I see two unrelated 2.x numbers?
+<a id="why-do-i-see-two-unrelated-2x-numbers"></a>
+
+### Why do I see two unrelated version numbers?
 
 **Use the repository version for launcher documentation and `claude --version` for Anthropic's release.** They identify different things and do not need to match. [Two version numbers](device-compatibility.md#two-version-numbers) explains how to read older evidence.
 
@@ -108,7 +110,7 @@ Use [Path A updates](install.md#updating-claude-code-path-a), [Path B maintenanc
 
 ### Does installing this give Claude access to my photos, messages, or camera?
 
-**Review the access Termux and its companion apps already have.** The installer does not grant Android permissions, enable shared storage or ADB, or add MCP servers. It can install Termux:API's command package if you accept the common tools. With an already configured companion app, existing grants may make those commands usable.
+**Review the access Termux and its companion apps already have.** The installer does not grant Android permissions, enable shared storage or ADB, or add MCP servers. It installs Termux:API's command package only if you type `y` at that question; there is no default. With an already configured companion app, existing grants may make those commands usable.
 
 Claude can use files and commands reachable through its allowed tools. Photos in shared storage, permission-backed API features, and ADB are different routes. Read [Understand access and trust](security-model.md) before enabling them; ordinary coding does not require them.
 
@@ -122,4 +124,4 @@ Read [Optional controls and their limits](security-model.md#optional-controls-an
 
 ---
 
-Documentation reviewed: 2026-10-25. No new device tests were performed for this revision.
+Last reviewed 2026-12-13 (docs only, no new phone tests).

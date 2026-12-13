@@ -6,10 +6,16 @@
 # Every test produces one of three verdicts:
 #   PASS   the claim is empirically true on this device
 #   FAIL   the claim is empirically false on this device
-#   SKIP   precondition not met (e.g., optional package not installed)
+#   SKIP   precondition not met (e.g., optional package not installed, or
+#          the check targets an install architecture this device doesn't use)
 #
-# Some checks target the optional pinned v2.x fallback and explicitly SKIP
-# when that architecture is not installed.
+# This device is first classified as a native (3.0.0+) install, a pinned
+# (legacy 2.1.112) install, or neither (e.g. Path B only). Checks for the
+# other architecture SKIP rather than fail. The classifier mirrors
+# install.sh's own cc_has_versions / cc_is_wrapper / cc_is_npm_link checks.
+#
+# Never reads credential contents, never sends a prompt to Claude, never
+# changes the device except temp files it creates and removes itself.
 #
 # Usage: bash tests/verify-claims.sh
 # Results: stdout + tests/results/<device>-android<version>.txt
@@ -97,45 +103,44 @@ exec > >(tee "$RESULTS_FILE") 2>&1
 print_header
 
 # ──────────────────────────────────────────────────────────────
-# CLAIM 1: Claude Code's vendor dir has no native arm64-android ripgrep binary
-# Source: docs/troubleshooting.md
+# Install-type classification (not itself a claim). Matches install.sh's
+# state machine: a native 3.0.0+ launcher has a versions dir and a regular
+# (non-symlink) file at $PREFIX/bin/claude; a pinned legacy install has the
+# npm package directory, or a claude symlink pointing into it.
 # ──────────────────────────────────────────────────────────────
-print_claim 1 "Claude Code does not bundle a native arm64-android ripgrep binary"
-echo "  Test:  Inspect vendor/ripgrep/arm64-android/rg, should be missing or a user-created symlink"
+CC_VERSIONS_DIR="$HOME/.local/share/claude/versions"
+CC_NPM_DIR="$PREFIX/lib/node_modules/@anthropic-ai/claude-code"
+CC_BINLINK="$PREFIX/bin/claude"
 
-CLAUDE_BIN="$(command -v claude 2>/dev/null || echo '')"
-if [ -z "$CLAUDE_BIN" ]; then
-    verdict_skip "claude not on PATH; cannot inspect vendor dir"
+IS_NATIVE=0
+IS_PINNED=0
+if [ -d "$CC_VERSIONS_DIR" ] && ls "$CC_VERSIONS_DIR"/*.*.* >/dev/null 2>&1 \
+   && [ -f "$CC_BINLINK" ] && [ ! -L "$CC_BINLINK" ]; then
+  IS_NATIVE=1
+elif [ -d "$CC_NPM_DIR" ] || { [ -L "$CC_BINLINK" ] && readlink "$CC_BINLINK" 2>/dev/null | grep -q 'node_modules/@anthropic-ai/claude-code'; }; then
+  IS_PINNED=1
+fi
+echo "Install type detected: native=$IS_NATIVE pinned=$IS_PINNED"
+
+# ──────────────────────────────────────────────────────────────
+# CLAIM 1: Device architecture is aarch64
+# Source: docs/install.md (Prerequisites table, Architecture row);
+#         docs/troubleshooting.md (Unsupported architecture: armhf section)
+# ──────────────────────────────────────────────────────────────
+print_claim 1 "Device architecture is aarch64 (Claude Code requirement)"
+echo "  Test:  uname -m should report aarch64"
+
+ARCH="$(uname -m 2>/dev/null || echo 'unknown')"
+echo "  uname -m: $ARCH"
+if [ "$ARCH" = "aarch64" ]; then
+    verdict_pass
 else
-    VENDOR="$(dirname "$CLAUDE_BIN")/../lib/node_modules/@anthropic-ai/claude-code/vendor/ripgrep"
-    if [ ! -d "$VENDOR" ]; then
-        verdict_skip "vendor/ripgrep dir not at expected path: $VENDOR"
-    else
-        RG_PATH="$VENDOR/arm64-android/rg"
-        echo "  Platform dirs present:"
-        ls "$VENDOR" 2>/dev/null | sed 's/^/    /' | head -10
-        if [ ! -e "$RG_PATH" ]; then
-            echo "  Result: no arm64-android/rg present at all"
-            verdict_pass
-        elif [ -L "$RG_PATH" ]; then
-            LINK="$(readlink "$RG_PATH" 2>/dev/null)"
-            echo "  Result: arm64-android/rg is a symlink → $LINK (user-supplied recovery)"
-            verdict_pass
-        else
-            SIZE="$(stat -c '%s' "$RG_PATH" 2>/dev/null || echo '?')"
-            if [ "$SIZE" -gt 100000 ] 2>/dev/null; then
-                verdict_fail "arm64-android/rg is a $SIZE-byte native binary; vendor now includes arm64-android"
-            else
-                echo "  Result: arm64-android/rg present but small ($SIZE bytes), likely a stub"
-                verdict_pass
-            fi
-        fi
-    fi
+    verdict_fail "architecture is '$ARCH', not aarch64. Claude Code will not run"
 fi
 
 # ──────────────────────────────────────────────────────────────
 # CLAIM 2: File descriptor limits are queryable
-# Source: docs/troubleshooting.md (EMFILE: too many open files error section)
+# Source: docs/troubleshooting.md (EMFILE errors section)
 # ──────────────────────────────────────────────────────────────
 print_claim 2 "File descriptor limits are queryable on this device (varies by device/Android)"
 echo "  Test:  ulimit -n (soft) and ulimit -Hn (hard) both return positive integers"
@@ -151,20 +156,152 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────
-# CLAIM 3: the v2.x pinned install locks the Claude Code install directory read-only
-# Source: install-pinned.sh, docs/install.md
+# CLAIM 3: claude is on PATH and reports a version
+# Source: docs/install.md (Verification section: "command -v claude" /
+#         "claude --version"); native/wrapper.sh.in (CC_SKIP_UPDATE_CHECK is
+#         the launcher's own documented way to report a version without
+#         running its daily update check, used by install.sh's final check)
 # ──────────────────────────────────────────────────────────────
-print_claim 3 "[v2.x architecture] the pinned install locks the Claude Code install directory read-only (auto-updater protection)"
+print_claim 3 "claude is installed and 'claude --version' succeeds"
+echo "  Test:  claude --version exits 0 and prints non-empty output"
+echo "  CC_SKIP_UPDATE_CHECK=1 is set so this check cannot trigger a background"
+echo "  download; that is the same override install.sh uses for its own check."
+
+if [ -z "$(command -v claude 2>/dev/null)" ]; then
+    verdict_skip "claude not on PATH"
+else
+    VER_OUT="$(CC_SKIP_UPDATE_CHECK=1 claude --version 2>&1)"
+    VER_RC=$?
+    echo "  Output: $VER_OUT"
+    if [ "$VER_RC" -eq 0 ] && [ -n "$VER_OUT" ]; then
+        verdict_pass
+    else
+        verdict_fail "claude --version exited $VER_RC"
+    fi
+fi
+
+# ──────────────────────────────────────────────────────────────
+# CLAIM 4: [native] the launcher at $PREFIX/bin/claude is a plain file
+# Source: docs/install.md (Environment Reference table, "Launcher" row;
+#         Verification section: "The first should resolve to $PREFIX/bin/claude")
+# ──────────────────────────────────────────────────────────────
+print_claim 4 "[native] \$PREFIX/bin/claude is a regular file, not a symlink"
+echo "  Test:  [ -f \$PREFIX/bin/claude ] && [ ! -L \$PREFIX/bin/claude ]"
+
+if [ "$IS_NATIVE" != 1 ]; then
+    verdict_skip "native launcher not detected on this device"
+else
+    if [ -f "$CC_BINLINK" ] && [ ! -L "$CC_BINLINK" ]; then
+        verdict_pass
+    else
+        verdict_fail "$CC_BINLINK is missing or is a symlink"
+    fi
+fi
+
+# ──────────────────────────────────────────────────────────────
+# CLAIM 5: [native] the versions directory holds at least one version
+# Source: docs/install.md (Environment Reference table, "Native binaries" row;
+#         "What the wrapper keeps on disk, and how to reset it" section)
+# ──────────────────────────────────────────────────────────────
+print_claim 5 "[native] ~/.local/share/claude/versions/ holds at least one installed version"
+echo "  Test:  the versions directory exists and has an x.y.z entry"
+
+if [ "$IS_NATIVE" != 1 ]; then
+    verdict_skip "native launcher not detected on this device"
+else
+    if [ -d "$CC_VERSIONS_DIR" ] && ls "$CC_VERSIONS_DIR"/*.*.* >/dev/null 2>&1; then
+        echo "  Versions present:"
+        for v in "$CC_VERSIONS_DIR"/*.*.*; do
+            [ -e "$v" ] && printf '    %s\n' "$(basename "$v")"
+        done
+        verdict_pass
+    else
+        verdict_fail "no x.y.z entry under $CC_VERSIONS_DIR"
+    fi
+fi
+
+# ──────────────────────────────────────────────────────────────
+# CLAIM 6: [native] the compiled runtime files are present
+# Source: docs/install.md (Uninstalling (Path A) section, which names
+#         $PREFIX/libexec/claude-code-android as what the native install adds)
+# ──────────────────────────────────────────────────────────────
+print_claim 6 "[native] the native runtime (launcher, execpath.so) is present under \$PREFIX/libexec/claude-code-android"
+echo "  Test:  launcher is an executable regular file; execpath.so is a regular file; neither is a symlink"
+
+NATIVE_RUNTIME_DIR="$PREFIX/libexec/claude-code-android"
+if [ "$IS_NATIVE" != 1 ]; then
+    verdict_skip "native launcher not detected on this device"
+else
+    RUNTIME_LAUNCHER="$NATIVE_RUNTIME_DIR/launcher"
+    RUNTIME_SHIM="$NATIVE_RUNTIME_DIR/execpath.so"
+    if [ -x "$RUNTIME_LAUNCHER" ] && [ -f "$RUNTIME_LAUNCHER" ] && [ ! -L "$RUNTIME_LAUNCHER" ] \
+       && [ -f "$RUNTIME_SHIM" ] && [ ! -L "$RUNTIME_SHIM" ]; then
+        verdict_pass
+    else
+        verdict_fail "expected runtime files missing or wrong type under $NATIVE_RUNTIME_DIR"
+    fi
+fi
+
+# ──────────────────────────────────────────────────────────────
+# CLAIM 7: [native] the removed DNS preload is not loaded by this launcher
+# Source: docs/security-model.md (DNS lookup / setdns.js section);
+#         docs/troubleshooting.md (Claude hangs on "Checking connectivity" section)
+# ──────────────────────────────────────────────────────────────
+print_claim 7 "[native] the installed launcher does not load the removed setdns.js DNS preload"
+echo "  Test:  the launcher script at \$PREFIX/bin/claude contains no reference to setdns"
+
+if [ "$IS_NATIVE" != 1 ]; then
+    verdict_skip "native launcher not detected on this device"
+else
+    if grep -qi 'setdns' "$CC_BINLINK" 2>/dev/null; then
+        verdict_fail "the installed launcher still references setdns; re-run install.sh"
+    else
+        verdict_pass
+    fi
+fi
+
+# ──────────────────────────────────────────────────────────────
+# CLAIM 8: [native] settings.json has autoUpdates:false and env.LD_PRELOAD
+# Source: docs/install.md ("What install.sh changes" details block: "merges
+#         autoUpdates: false and Termux's execution support into Claude
+#         settings"); docs/troubleshooting.md (ENOENT/wrapper refresh section:
+#         "sets autoUpdates: false, and adds Termux's execution support")
+# ──────────────────────────────────────────────────────────────
+print_claim 8 "[native] ~/.claude/settings.json has autoUpdates:false and a non-empty env.LD_PRELOAD"
+echo "  Test:  jq reads both fields from ~/.claude/settings.json"
+
+CC_SETTINGS="$HOME/.claude/settings.json"
+if [ "$IS_NATIVE" != 1 ]; then
+    verdict_skip "native launcher not detected on this device"
+elif [ ! -f "$CC_SETTINGS" ]; then
+    verdict_skip "$CC_SETTINGS not present"
+elif [ -z "$(command -v jq 2>/dev/null)" ]; then
+    verdict_skip "jq not on PATH"
+else
+    AUTOUPDATES="$(jq -r '.autoUpdates' "$CC_SETTINGS" 2>/dev/null)"
+    LD_PRELOAD_SET="$(jq -r 'if (.env.LD_PRELOAD // "") == "" then "no" else "yes" end' "$CC_SETTINGS" 2>/dev/null)"
+    echo "  autoUpdates=$AUTOUPDATES  env.LD_PRELOAD set: $LD_PRELOAD_SET"
+    if [ "$AUTOUPDATES" = "false" ] && [ "$LD_PRELOAD_SET" = "yes" ]; then
+        verdict_pass
+    else
+        verdict_fail "settings.json does not have both autoUpdates:false and a non-empty env.LD_PRELOAD"
+    fi
+fi
+
+# ──────────────────────────────────────────────────────────────
+# CLAIM 9: [pinned] the pinned install locks the install directory read-only
+# Source: install-pinned.sh; docs/install.md (Legacy fallback details block)
+# ──────────────────────────────────────────────────────────────
+print_claim 9 "[pinned] the pinned install locks the Claude Code install directory read-only (auto-updater protection)"
 echo "  Test:  Inspect permissions on the install dir; expect dr-x------ (no write bit)"
 
-CC_INSTALL_DIR="$PREFIX/lib/node_modules/@anthropic-ai/claude-code"
-if [ ! -d "$CC_INSTALL_DIR" ]; then
-    verdict_skip "claude-code not at $CC_INSTALL_DIR (v2.x npm path absent; this claim targets the v2.x install architecture)"
+if [ "$IS_PINNED" != 1 ]; then
+    verdict_skip "pinned install not detected on this device"
 else
-    PERMS=$(stat -c '%A' "$CC_INSTALL_DIR" 2>/dev/null)
+    PERMS=$(stat -c '%A' "$CC_NPM_DIR" 2>/dev/null)
     echo "  Permissions: $PERMS"
     if echo "$PERMS" | grep -qE '^dr-x'; then
-        echo "  Result: v2.x install dir is read-only; auto-updater cannot overwrite the pinned install"
+        echo "  Result: pinned install dir is read-only; auto-updater cannot overwrite the pin"
         verdict_pass
     else
         verdict_fail "install dir is writable ($PERMS); auto-updater can clobber the pin; re-run install-pinned.sh"
@@ -172,14 +309,58 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────
-# CLAIM 4: Path B (Ubuntu installer) installs claude binary
-# Source: docs/install.md (Path B)
+# CLAIM 10: [pinned] the arm64-android ripgrep ENOENT workaround is in place
+# Source: docs/troubleshooting.md (Grep/Glob/slash commands fail with ENOENT
+#         (v2.x install) section)
 # ──────────────────────────────────────────────────────────────
-print_claim 4 "Path B: Anthropic install.sh inside proot-distro Ubuntu installs claude binary"
+print_claim 10 "[pinned] vendor/ripgrep/arm64-android/rg is missing or a user-supplied symlink (not a crashing stub)"
+echo "  Test:  Inspect vendor/ripgrep/arm64-android/rg under the pinned npm package"
+
+if [ "$IS_PINNED" != 1 ]; then
+    verdict_skip "pinned install not detected on this device"
+else
+    VENDOR="$CC_NPM_DIR/vendor/ripgrep"
+    if [ ! -d "$VENDOR" ]; then
+        verdict_skip "vendor/ripgrep dir not at expected path: $VENDOR"
+    else
+        RG_PATH="$VENDOR/arm64-android/rg"
+        echo "  Platform dirs present:"
+        ls "$VENDOR" 2>/dev/null | sed 's/^/    /' | head -10
+        if [ ! -e "$RG_PATH" ]; then
+            echo "  Result: no arm64-android/rg present at all"
+            verdict_pass
+        elif [ -L "$RG_PATH" ]; then
+            LINK="$(readlink "$RG_PATH" 2>/dev/null)"
+            echo "  Result: arm64-android/rg is a symlink -> $LINK (fix-ripgrep.sh / install-pinned.sh recovery)"
+            verdict_pass
+        else
+            SIZE="$(stat -c '%s' "$RG_PATH" 2>/dev/null || echo '?')"
+            if [ "$SIZE" -gt 100000 ] 2>/dev/null; then
+                verdict_fail "arm64-android/rg is a $SIZE-byte native binary; vendor now includes arm64-android"
+            else
+                echo "  Result: arm64-android/rg present but small ($SIZE bytes), likely a stub"
+                verdict_pass
+            fi
+        fi
+    fi
+fi
+
+# ──────────────────────────────────────────────────────────────
+# CLAIM 11: Path B (Ubuntu installer) installs claude binary
+# Source: docs/install.md (Path B: proot-distro Ubuntu section)
+# ──────────────────────────────────────────────────────────────
+print_claim 11 "Path B: Anthropic install.sh inside proot-distro Ubuntu installs claude binary"
 echo "  Test:  If Ubuntu rootfs present, look for claude binary in standard paths"
 
-UBUNTU_ROOT="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
-if [ ! -d "$UBUNTU_ROOT" ]; then
+# proot-distro 5.x keeps containers under containers/; older versions used
+# installed-rootfs/.
+UBUNTU_ROOT=""
+for r in "$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs" \
+         "$PREFIX/var/lib/proot-distro/containers/ubuntu" \
+         "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"; do
+    if [ -d "$r/root" ] || [ -d "$r/usr" ]; then UBUNTU_ROOT="$r"; break; fi
+done
+if [ -z "$UBUNTU_ROOT" ]; then
     verdict_skip "proot-distro Ubuntu not installed (this is fine for Path A users)"
 else
     CLAUDE_PATHS=(
@@ -201,10 +382,10 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────
-# CLAIM 5: claude CLI accepts --tools flag
-# Source: docs/agent-permissions.md
+# CLAIM 12: claude CLI accepts --tools flag
+# Source: docs/add-ons/agent-permissions.md
 # ──────────────────────────────────────────────────────────────
-print_claim 5 "claude CLI accepts --tools for restricting tool access (cron safety)"
+print_claim 12 "claude CLI accepts --tools for restricting tool access (cron safety)"
 echo "  Test:  claude --help should mention --tools"
 
 if [ -z "$(command -v claude 2>/dev/null)" ]; then
@@ -219,10 +400,10 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────
-# CLAIM 6: termux-sensor enumerates device sensors
-# Source: docs/adb-wireless.md, docs/security-model.md
+# CLAIM 13: termux-sensor enumerates device sensors
+# Source: docs/add-ons/adb-wireless.md
 # ──────────────────────────────────────────────────────────────
-print_claim 6 "termux-sensor lists device sensors when Termux:API is functional"
+print_claim 13 "termux-sensor lists device sensors when Termux:API is functional"
 echo "  Test:  Run 'termux-sensor -l' with 5s timeout; expect JSON output"
 
 if [ -z "$(command -v termux-sensor 2>/dev/null)" ]; then
@@ -239,14 +420,10 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────
+# CLAIM 14: Termux:API returns valid JSON for battery status
+# Source: docs/add-ons/adb-wireless.md
 # ──────────────────────────────────────────────────────────────
-# ──────────────────────────────────────────────────────────────
-# ──────────────────────────────────────────────────────────────
-# ──────────────────────────────────────────────────────────────
-# CLAIM 7: Termux:API returns valid JSON for battery status
-# Source: docs/adb-wireless.md, docs/constitution-template.md
-# ──────────────────────────────────────────────────────────────
-print_claim 7 "termux-battery-status returns valid JSON (Termux:API companion working)"
+print_claim 14 "termux-battery-status returns valid JSON (Termux:API companion working)"
 echo "  Test:  Run termux-battery-status with 8s timeout; expect JSON with 'percentage'"
 
 if [ -z "$(command -v termux-battery-status 2>/dev/null)" ]; then
@@ -263,50 +440,33 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────
-# CLAIM 8: xdg-open is a symlink to termux-open
-# Source: termux-tools package (provides the xdg-open shim); browser-launch
-#         context in docs/troubleshooting.md (OAuth section)
+# CLAIM 15: termux-open-url is available for OAuth browser integration
+# Source: docs/troubleshooting.md (OAuth / authentication fails on first
+#         launch section: "Install termux-open-url to enable browser
+#         integration: pkg install termux-tools -y")
 # ──────────────────────────────────────────────────────────────
-print_claim 8 "xdg-open is a symlink to termux-open (OAuth/browser-launch compatibility)"
-XDG="$PREFIX/bin/xdg-open"
-if [ ! -e "$XDG" ]; then
-    verdict_skip "xdg-open not present at $XDG (termux-tools package not installed)"
-elif [ -L "$XDG" ]; then
-    TARGET="$(readlink "$XDG" 2>/dev/null)"
-    echo "  $XDG → $TARGET"
-    if [ "$TARGET" = "termux-open" ]; then
-        verdict_pass
-    else
-        verdict_fail "symlink target is '$TARGET', expected 'termux-open'"
-    fi
+print_claim 15 "termux-open-url is available on PATH (OAuth browser integration, after installing termux-tools)"
+echo "  Test:  command -v termux-open-url"
+
+TOU="$(command -v termux-open-url 2>/dev/null || true)"
+if [ -n "$TOU" ]; then
+    echo "  Found: $TOU"
+    verdict_pass
 else
-    verdict_fail "$XDG exists but is not a symlink"
+    verdict_skip "termux-open-url not on PATH (termux-tools package not installed)"
 fi
 
 # ──────────────────────────────────────────────────────────────
-# CLAIM 9: termux-fingerprint is on PATH for biometric auth
-# Source: docs/fingerprint-gate.md
+# CLAIM 16: termux-fingerprint is on PATH for biometric auth
+# Source: docs/add-ons/fingerprint-gate.md
 # ──────────────────────────────────────────────────────────────
-print_claim 9 "termux-fingerprint is available on PATH for biometric authentication"
+print_claim 16 "termux-fingerprint is available on PATH for biometric authentication"
 FP="$(command -v termux-fingerprint 2>/dev/null)"
 if [ -n "$FP" ]; then
     echo "  Found: $FP"
     verdict_pass
 else
     verdict_skip "termux-fingerprint not on PATH (termux-api package not installed)"
-fi
-
-# ──────────────────────────────────────────────────────────────
-# CLAIM 10: Device architecture is aarch64
-# Source: README, docs/install.md, docs/troubleshooting.md
-# ──────────────────────────────────────────────────────────────
-print_claim 10 "Device architecture is aarch64 (Claude Code requirement)"
-ARCH="$(uname -m 2>/dev/null || echo 'unknown')"
-echo "  uname -m: $ARCH"
-if [ "$ARCH" = "aarch64" ]; then
-    verdict_pass
-else
-    verdict_fail "architecture is '$ARCH', not aarch64. Claude Code will not run"
 fi
 
 # ──────────────────────────────────────────────────────────────
@@ -327,7 +487,8 @@ echo "  PASS: claim empirically verified on this device."
 echo "  FAIL: claim empirically does not hold on this device. Either the device differs"
 echo "         from the doc's assumptions, or the doc is wrong. Submit a device report."
 echo "  SKIP: precondition not met (e.g., optional package not installed, companion app"
-echo "         not running). Re-run after installing the relevant package to test."
+echo "         not running, or the check targets an install architecture this device"
+echo "         doesn't use). Re-run after installing the relevant package to test."
 
 [ "$FAIL_N" -eq 0 ] || exit 1
 exit 0

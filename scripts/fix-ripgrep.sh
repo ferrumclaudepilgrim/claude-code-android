@@ -10,9 +10,8 @@
 #     spawn .../vendor/ripgrep/arm64-android/rg ENOENT
 #     (ENOENT = no such file or directory)
 #
-# The native Path A install (the current 2.9.x architecture) is not affected:
-# it ships vendor/ripgrep/arm64-linux/rg and reports process.platform ===
-# 'linux', so it finds its bundled rg with no symlink or env var needed.
+# The native Path A install (2.9 and later) is not affected: search is
+# built into its binary, so it needs no rg file, symlink or env var.
 #
 # The fix: install `ripgrep` via pkg and symlink the system binary onto the
 # exact vendored path Claude Code looks for. That is what THIS script does.

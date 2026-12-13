@@ -6,10 +6,12 @@
 # against the in-process auto-updater. No glibc-runner, no patched binary, no
 # auto-updating wrapper.
 #
-# This is the simplest, smallest path. The trade-off is that it stays at 2.1.112:
-# you do not get newer claude features or fixes. If you want current claude, use
-# install.sh (the default Path A) instead. This script is for people who want a
-# minimal, no-shim install and are content to stay pinned.
+# This is the legacy fallback. Since 3.0.0, install.sh runs current Claude Code
+# natively on Android 8 and 10 as well, so most phones should use install.sh.
+# Use this script on a phone where install.sh fails its startup check, or if
+# you specifically want 2.1.112 with updates turned off. It stays at 2.1.112:
+# you do not get newer claude features or fixes. To leave the pin later and
+# keep your data, run migrate.sh.
 #
 # Re-run safe: every step is idempotent.
 #
@@ -24,6 +26,20 @@ info(){ printf '\033[0;36m[info]\033[0m  %s\n' "$1"; }
 ok(){   printf '\033[0;32m[ok]\033[0m    %s\n' "$1"; }
 warn(){ printf '\033[0;33m[warn]\033[0m  %s\n' "$1" >&2; }
 fail(){ printf '\033[0;31m[fail]\033[0m  %s\n' "$1" >&2; exit 1; }
+# ask_yn "Question?": succeeds on y, fails on n. There is no default: Enter
+# alone asks again. Closed input stops with nothing changed.
+ask_yn(){
+  local answer
+  while :; do
+    read -r -p "$1 [y/n] " answer || { echo; fail "Stopped. Nothing changed."; }
+    answer="${answer//[[:space:]]/}"
+    case "${answer,,}" in
+      y|yes) return 0 ;;
+      n|no) return 1 ;;
+      *) echo "  Answer y or n." ;;
+    esac
+  done
+}
 
 # --- Preflight ---
 [ -z "${PREFIX:-}" ] && fail "Run this inside Termux, not adb shell. Install Termux from F-Droid."
@@ -34,8 +50,7 @@ fail(){ printf '\033[0;31m[fail]\033[0m  %s\n' "$1" >&2; exit 1; }
 if [ -n "${CLAUDE_CODE_EXECPATH:-}" ] || [ -n "${CLAUDECODE:-}" ]; then
   warn "You appear to be running inside a claude session; Android may kill the"
   warn "install under memory pressure. A plain Termux shell is safer."
-  read -r -p "Continue anyway? [y/N] " LMK
-  case "${LMK,,}" in y|yes) ;; *) fail "Stopped. Open a fresh Termux session and re-run." ;; esac
+  ask_yn "Continue anyway?" || fail "Stopped. Open a fresh Termux session and re-run."
 fi
 
 # --- Do not clobber a newer native install ---
@@ -44,11 +59,13 @@ if [ -d "$HOME/.local/share/claude/versions" ] && ls "$HOME/.local/share/claude/
   warn "A native (install.sh) claude install is already present."
   warn "Continuing installs the pinned $CC_PIN npm package and takes over the"
   warn "'claude' command. This is a downgrade."
-  read -r -p "Replace it with the pinned install? [y/N] " DG
-  case "${DG,,}" in y|yes) ;; *) fail "Stopped. Nothing changed." ;; esac
+  ask_yn "Replace it with the pinned install?" || fail "Stopped. Nothing changed."
 fi
 
 ok "Running in Termux on aarch64"
+
+warn "This is the legacy pinned installer: Claude Code $CC_PIN, with updates turned off."
+warn "Most phones, including Android 8 and 10, should use install.sh instead."
 
 # --- Pin a Termux mirror if none is selected (avoids an interactive stall) ---
 if [ ! -e "$PREFIX/etc/termux/chosen_mirrors" ] && [ -e "$PREFIX/etc/termux/mirrors/default" ]; then
@@ -124,22 +141,36 @@ ok "DISABLE_AUTOUPDATER=1 in ~/.bashrc"
 
 mkdir -p "$HOME/.claude"
 SETTINGS="$HOME/.claude/settings.json"
-node -e "
-const fs = require('fs');
-const p = '$SETTINGS';
+# An existing file that is not one JSON object (with an object env, if any) is
+# left unchanged, as install.sh does.
+settings_rc=0
+node -e '
+const fs = require("fs");
+const p = process.argv[1];
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 let s = {};
-try { s = JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) {}
+if (fs.existsSync(p)) {
+  try { s = JSON.parse(fs.readFileSync(p, "utf8")); } catch (e) { process.exit(3); }
+  if (!isObject(s) || (s.env !== undefined && !isObject(s.env))) process.exit(3);
+}
 s.env = s.env || {};
-s.env.DISABLE_AUTOUPDATER = '1';
+s.env.DISABLE_AUTOUPDATER = "1";
 fs.writeFileSync(p, JSON.stringify(s, null, 2));
-" || fail "settings.json merge failed."
+' "$SETTINGS" || settings_rc=$?
+if [ "$settings_rc" -eq 3 ]; then
+  fail "settings.json in ~/.claude is not a JSON object, so it was left unchanged. $CC_PIN is installed and locked, and ~/.bashrc holds the pin. Fix or move that file, then run this script again to add the pin to it."
+fi
+[ "$settings_rc" -eq 0 ] || fail "settings.json merge failed."
 ok "env.DISABLE_AUTOUPDATER=1 in ~/.claude/settings.json"
 
 cat <<DONE
 
 Done. Open a new Termux session, then run:  claude
 
-  Pinned to $CC_PIN. To move to current claude later, run install.sh (the
-  default Path A) for the patched native binary with an auto-updating wrapper.
+  Pinned to $CC_PIN, the legacy fallback. To move to the current native
+  install later and keep your chats, login and settings, run migrate.sh:
+
+    curl -fsSL https://raw.githubusercontent.com/ferrumclaudepilgrim/claude-code-android/main/migrate.sh -o migrate.sh
+    bash migrate.sh
 
 DONE
