@@ -58,7 +58,7 @@ Path A is the quickest and lightest way to run Claude Code on your phone. Instal
 <details>
 <summary><strong>How updates work</strong></summary>
 
-The `claude` command this repo installs (the launcher) checks for a new Claude Code once a day. It checks new versions for startup crashes, keeps a previous one as a backup when available, and tries saved versions if a startup check detects a crash. It cannot recover without a usable saved version or catch every failure during use. To check right away, run `claude --update-now`.
+The `claude` command this repo installs (the launcher) checks for a new Claude Code once a day. It checks new versions for startup crashes, keeps a previous one as a backup when available, and tries saved versions if a startup check detects a crash. It cannot recover without a usable saved version or catch every failure during use. To check right away, run `claude --update-now`. To see which release of this repo installed it, run `claude --cca-version`.
 
 </details>
 

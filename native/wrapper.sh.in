@@ -1,4 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
+# claude-code-android @CCA_VERSION@
+CCA_VERSION="@CCA_VERSION@"
 # The shell owns update policy; the compiled helper preserves embedded argv[0].
 VERSIONS_DIR="@VERSIONS_DIR@"
 PREFIX="@PREFIX@"
@@ -19,6 +21,12 @@ unset CC_RECORDS_DIR
 RATE_LIMIT=86400
 
 @FUNCTIONS@
+
+# claude --cca-version prints the claude-code-android release that wrote this
+# launcher and exits, without starting Claude Code.
+for a in "$@"; do
+  if [ "$a" = --cca-version ]; then echo "claude-code-android $CCA_VERSION"; exit 0; fi
+done
 
 if ! cc_native_ready; then
   echo '[claude] native execution components are missing or changed; rerun install.sh.' >&2

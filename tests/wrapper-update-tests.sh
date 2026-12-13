@@ -140,6 +140,9 @@ chmod +x "$BIN/env"
 
 # Extract install.sh's wrapper heredoc and let bash generate the real wrapper,
 # baking in the test paths. Prints the wrapper path.
+# The release the installer bakes into the launcher.
+INSTALL_CCA_VERSION="$(sed -n 's/^CCA_VERSION="\([0-9][0-9.]*\)"$/\1/p' "$INSTALL_SH")"
+
 gen_wrapper() {
   local vdir="$1"
   local wrapper_home="$vdir/../home"
@@ -153,7 +156,7 @@ gen_wrapper() {
       LIBC_PATH="$TEST_PREFIX/glibc/lib/libc.so.6" \
       NATIVE_LAUNCHER="$NATIVE_LAUNCHER" NATIVE_SHIM="$NATIVE_SHIM" \
       NATIVE_LAUNCHER_SHA256="$NATIVE_LAUNCHER_SHA256" NATIVE_SHIM_SHA256="$NATIVE_SHIM_SHA256" \
-      TERMUX_EXEC="$TERMUX_EXEC" RUNTIME_ID="$RUNTIME_ID" "$BASH_BIN"
+      TERMUX_EXEC="$TERMUX_EXEC" RUNTIME_ID="$RUNTIME_ID" CCA_VERSION="$INSTALL_CCA_VERSION" "$BASH_BIN"
   chmod +x "$wrapper"
   # Qualify an old cached fixture before testing an update failure. A bare
   # version-only legacy .verified row intentionally no longer grants health.
@@ -605,6 +608,27 @@ rm -f "$ROOT/s12-records/.verified"
 SMOKE=crash WRAPPER_EXPECT_RC=1 CC_SKIP_UPDATE_CHECK=1 CC_RECORDS_DIR="$ROOT/s12-records" run_wrapper "$W" "$ROOT/s12-crash.err" --version
 [ -s "$ROOT/s12-records/.blocklist" ] && [ ! -e "$V/.blocklist" ] \
   && ok "s12: a crash is recorded only in the folder it is given" || no "s12: a crash is recorded only in the folder it is given"
+
+echo
+echo "=== Scenario 13: the launcher records and reports its claude-code-android release ==="
+newcase s13-cca-version
+cp "$FAKE_BIN_SRC" "$V/1.0.0"; echo '1.0.0' > "$V/.verified"
+touch "$V/.last-update-check"
+W="$(gen_wrapper "$V")"
+[ -n "$INSTALL_CCA_VERSION" ] && grep -qxF "# claude-code-android $INSTALL_CCA_VERSION" "$W" \
+  && grep -qxF "CCA_VERSION=\"$INSTALL_CCA_VERSION\"" "$W" \
+  && ok "s13: launcher records release $INSTALL_CCA_VERSION" || no "s13: launcher does not record the installer's release"
+PAYLOAD_CAPTURE="$ROOT/s13.payload" run_wrapper "$W" "$ROOT/s13-flag.err" --cca-version
+[ "$(cat "$ROOT/s13-flag.err.stdout")" = "claude-code-android $INSTALL_CCA_VERSION" ] \
+  && ok "s13: --cca-version prints the release" || no "s13: --cca-version printed '$(cat "$ROOT/s13-flag.err.stdout")'"
+[ ! -e "$ROOT/s13.payload" ] && [ ! -s "$ROOT/s13-flag.err" ] \
+  && ok "s13: --cca-version starts nothing and prints nothing else" || no "s13: --cca-version started Claude Code or wrote to stderr"
+cp "$NATIVE_SHIM" "$ROOT/s13-shim.bak"
+printf 'changed component\n' >> "$NATIVE_SHIM"
+run_wrapper "$W" "$ROOT/s13-broken.err" --cca-version
+[ "$(cat "$ROOT/s13-broken.err.stdout")" = "claude-code-android $INSTALL_CCA_VERSION" ] \
+  && ok "s13: --cca-version works even when components need a reinstall" || no "s13: --cca-version needs working components"
+mv -f "$ROOT/s13-shim.bak" "$NATIVE_SHIM"
 
 echo
 echo "=== Scenario 9: handoff preserves status/arguments and rejects changed components ==="

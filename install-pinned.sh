@@ -19,6 +19,9 @@
 
 set -euo pipefail
 
+# claude-code-android release; must match VERSION (checked by scripts/check-metadata.sh).
+CCA_VERSION="3.0.0"
+
 CC_PIN="2.1.112"
 CC_DIR="$PREFIX/lib/node_modules/@anthropic-ai/claude-code"
 
@@ -26,6 +29,8 @@ info(){ printf '\033[0;36m[info]\033[0m  %s\n' "$1"; }
 ok(){   printf '\033[0;32m[ok]\033[0m    %s\n' "$1"; }
 warn(){ printf '\033[0;33m[warn]\033[0m  %s\n' "$1" >&2; }
 fail(){ printf '\033[0;31m[fail]\033[0m  %s\n' "$1" >&2; exit 1; }
+
+info "claude-code-android v$CCA_VERSION"
 # ask_yn "Question?": succeeds on y, fails on n. There is no default: Enter
 # alone asks again. Closed input stops with nothing changed.
 ask_yn(){
@@ -166,6 +171,8 @@ ok "env.DISABLE_AUTOUPDATER=1 in ~/.claude/settings.json"
 cat <<DONE
 
 Done. Open a new Termux session, then run:  claude
+
+  Installer: claude-code-android $CCA_VERSION
 
   Pinned to $CC_PIN, the legacy fallback. To move to the current native
   install later and keep your chats, login and settings, run migrate.sh:
