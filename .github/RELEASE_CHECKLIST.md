@@ -5,7 +5,7 @@ This checklist is for a maintainer preparing an approved staging snapshot for th
 ## Content and metadata
 
 - [ ] The release scope is explicit and contains no unrelated staging work.
-- [ ] `VERSION`, the README badge, device compatibility page, and changelog agree.
+- [ ] `VERSION`, the README badge, device compatibility page, changelog, and `CCA_VERSION` in `install.sh`, `migrate.sh` and `install-pinned.sh` agree.
 - [ ] The changelog describes the user-visible changes and uses the approved release date.
 - [ ] Documentation claims match the scripts, saved evidence, or a cited upstream source.
 - [ ] Public text contains no private paths, device serials, tokens, IP addresses, or operator-only context.

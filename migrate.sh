@@ -31,6 +31,9 @@
 
 set -euo pipefail
 
+# claude-code-android release; must match VERSION (checked by scripts/check-metadata.sh).
+CCA_VERSION="3.0.0"
+
 info(){ printf '\033[0;36m[info]\033[0m  %s\n' "$1"; }
 ok(){   printf '\033[0;32m[ok]\033[0m    %s\n' "$1"; }
 warn(){ printf '\033[0;33m[warn]\033[0m  %s\n' "$1" >&2; }
@@ -42,6 +45,8 @@ fail(){
   fi
   exit 1
 }
+
+info "claude-code-android v$CCA_VERSION"
 
 BACKUP_DIR=""
 on_err(){
@@ -1067,6 +1072,8 @@ WRAPPER_DEST="$WRAPPER"
 WRAPPER="$(mktemp "$PREFIX/bin/.claude-wrapper.XXXXXX")" || fail "could not stage launcher"
 cat > "$WRAPPER" <<EOF
 #!/data/data/com.termux/files/usr/bin/bash
+# claude-code-android $CCA_VERSION
+CCA_VERSION="$CCA_VERSION"
 # The shell owns update policy; the compiled helper preserves embedded argv[0].
 VERSIONS_DIR="$VERSIONS_DIR"
 PREFIX="$PREFIX"
@@ -1087,6 +1094,12 @@ unset CC_RECORDS_DIR
 RATE_LIMIT=86400
 
 $(declare -f cc_native_ready cc_merge_settings cc_context smoke_test)
+
+# claude --cca-version prints the claude-code-android release that wrote this
+# launcher and exits, without starting Claude Code.
+for a in "\$@"; do
+  if [ "\$a" = --cca-version ]; then echo "claude-code-android \$CCA_VERSION"; exit 0; fi
+done
 
 if ! cc_native_ready; then
   echo '[claude] native execution components are missing or changed; rerun install.sh.' >&2
@@ -1305,6 +1318,13 @@ fi
 # SYNC:END wrapper-heredoc
 chmod +x "$WRAPPER"
 ok "wrapper installed at $WRAPPER"
+# Record which claude-code-android release wrote this launcher (cat it to check).
+CCA_VERSION_FILE="$HOME/.local/share/claude/.cca-version"
+if printf '%s\n' "$CCA_VERSION" > "$CCA_VERSION_FILE" 2>/dev/null; then
+  ok "claude-code-android $CCA_VERSION recorded in $CCA_VERSION_FILE"
+else
+  warn "could not write $CCA_VERSION_FILE"
+fi
 
 # --- Native-install launcher discovery ---
 # Claude Code sees the binary under ~/.local/share/claude/versions, treats it as
@@ -1359,6 +1379,7 @@ cat <<DONE
 $CC_DONE_HEADING
 
   Now on:    $VER
+  Installer: claude-code-android $CCA_VERSION
   Wrapper:   $WRAPPER
   Binary:    $BINARY
   Sessions:  $SESS preserved
