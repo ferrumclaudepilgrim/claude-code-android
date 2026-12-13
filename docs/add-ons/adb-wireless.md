@@ -79,7 +79,7 @@ ADB wireless debugging provides a separate route. The phone connects to itself v
 
 The first group describes an ADB route, not a claim that every listed capability is impossible through all other APIs. Device properties are an explicit example available in ordinary Termux too. The second group uses Termux:API without ADB, but still depends on the companion app, Android permission grants, and version-specific background restrictions.
 
-> **Note:** The Termux API rows require the **Termux:API companion app** installed from the same source as Termux (both from F-Droid, the open-source Android app store, or both from GitHub). Mixing sources causes signature mismatches and silent failures.
+> **Note:** The Termux:API commands in those rows require the `termux-api` command package (`pkg install termux-api`; the installer skips it by default) and the **Termux:API companion app** installed from the same source as Termux (both from F-Droid, the open-source Android app store, or both from GitHub). Mixing sources causes signature mismatches and silent failures.
 
 ---
 
@@ -307,4 +307,4 @@ ADB wireless self-connect gives Termux-based tools a separate route to selected 
 
 ---
 
-*Documentation reviewed: 2026-10-25. No new pairing or device test was performed.*
+*Last reviewed 2026-12-07 (docs only, no new phone tests).*

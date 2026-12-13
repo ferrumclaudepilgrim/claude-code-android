@@ -4,6 +4,48 @@
 
 (No unreleased changes yet.)
 
+## [3.0.0] - 2026-12-13
+
+Current Claude Code runs natively on Android 8 and 10 again (tested on the Galaxy S7 and Moto G7 Power), so those phones no longer need the pinned `2.1.112`. `migrate.sh` moves a pinned install over and keeps your chats, login and settings. The installer also explains what it will do and asks before it does it.
+
+### Added
+
+- Two installer questions: developer tools (now with `poppler` for PDFs and `tmux`) and Termux:API commands. Each needs a typed `y` or `n`; `?` shows details.
+- A plan before the install and a summary after it. If an optional package fails, Claude Code is still installed and the summary gives the retry command.
+- A dated backup of `~/.claude/settings.json` before the installer or `migrate.sh` changes it.
+- Launch-time updates shown on screen, so a slow download no longer looks like a hang. Ctrl+C skips the update and starts the version you have.
+- A stop for Termux from Google Play, where Path A can't run, before anything changes. It points to Path B or to Termux from F-Droid or GitHub.
+- A small compiled helper, built on gtbuchanan's MIT-licensed execpath shim ([source and license](native/README.md)), so portable scripts and Claude's search work together. Nothing is compiled on the phone.
+- A troubleshooting entry for the on-screen keyboard that won't reopen in fullscreen programs such as Claude Code or tmux ([issue #13](https://github.com/ferrumclaudepilgrim/claude-code-android/issues/13)).
+- Host tests for the installer questions, install routing and the compiled helper. The metadata check also compares the `VERSION` file.
+
+### Changed
+
+- Version `2.9.5` to `3.0.0`: native Path A replaces the pinned install on Android 8 and 10, and the installer's questions change.
+- Every question in `install.sh`, `migrate.sh` and `install-pinned.sh` needs a typed `y` or `n`. Enter on its own no longer answers.
+- A new Claude Code version must pass a startup check before it is used. If it fails, the installer and `migrate.sh` keep what you had.
+- Re-running the installer refreshes the launcher, tests it, then checks once for a newer release.
+- Downloads show progress and stop only if they stall (under 1 KB/s for 60 seconds), not after a fixed five minutes.
+- The installer and `migrate.sh` add Termux's execution support (`env.LD_PRELOAD`) to `~/.claude/settings.json`. If that file isn't a JSON object, they and `install-pinned.sh` stop and leave it unchanged.
+- The installer no longer asks "Fresh Termux install?" and always keeps your package config files. `which` joins the base packages; `termux-api` has its own question, and Path B installs `proot` and `proot-distro` itself.
+- Path A needs Termux's standard install location.
+- `install-pinned.sh` is a legacy fallback and points to `migrate.sh`.
+- The [troubleshooting guide](docs/troubleshooting.md) is grouped by symptom, and the [AVF guide](docs/avf-guide.md) is updated from a 2026-12-12 Pixel 6 check.
+
+### Removed
+
+- The DNS helper (`setdns.js`) used by launchers 2.9.3 to 2.9.5. Claude Code 2.1.339 and later ignore it. A leftover `~/.local/share/claude/setdns.js` is safe to delete.
+- The offer to run `install-pinned.sh` after a failed startup check, and the old `settings.json.pre-v29.bak` copy.
+
+### Fixed
+
+- Current Claude Code starts natively on Android 8 and 10, where earlier native releases failed. [Issue #5](https://github.com/ferrumclaudepilgrim/claude-code-android/issues/5) reports the same failure on a Lenovo Tab M10; the fix is not yet confirmed there.
+- A `claude` started from a Claude session in another folder starts again. Reported by BzNdevOps in [issue #15](https://github.com/ferrumclaudepilgrim/claude-code-android/issues/15).
+- Scripts that start with `#!/usr/bin/env` run directly again under the launcher. Launchers 2.9.1 to 2.9.5 broke them.
+- `migrate.sh` removes the pinned install only after the new launcher is in place, and a re-run installer replaces the launcher only with one that starts.
+- `scripts/check-termux-env.sh` reads free space again; it always showed `?M`.
+- The fingerprint example now says `exit 2` blocks a tool call; `exit 1` does not.
+
 ## [2.9.5] - 2026-10-25
 
 This update reorganizes the guides, consolidates device reports, and tightens maintainer checks. Device results retain their recorded dates and testing boundaries.
@@ -529,7 +571,7 @@ Documentation refresh plus security hardening. Corrects stale claims, migrates d
   `settings get/put` (including DND zen_mode), `content query` (calendar, contacts),
   `pm list packages`, `dumpsys`, `input tap/swipe/text`, `am start/force-stop`,
   `ps -A`, and `getprop`. No root required. No third-party automation app required.
-  See [ADB-WIRELESS.md](docs/adb-wireless.md) for the full setup guide.
+  See [ADB-WIRELESS.md](docs/add-ons/adb-wireless.md) for the full setup guide.
 
 - **Agent concurrency limit raised to 6**: Stress testing with 6 simultaneous
   Claude Opus agents on mid-range Android hardware (8-core Snapdragon, 11 GB RAM)

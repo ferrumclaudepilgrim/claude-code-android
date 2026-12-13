@@ -26,7 +26,7 @@ Before you begin, confirm you have the following:
 | **Architecture** | aarch64 (64-bit ARM); once you have installed the terminal (see the Terminal row below), run `uname -m` in it to verify. If it returns `armv7l` or `armv8l`, Claude Code will not work on your device |
 | **Device** | aarch64 Android device (ARM64) |
 | **OS** | Android 8+ (Android 8 / 9 have OAuth caveats; OAuth is the browser-based login flow Claude Code uses to authenticate with Anthropic; see FAQ) |
-| **Terminal** | For A/B, use [Termux from F-Droid](https://f-droid.org/en/packages/com.termux/) or [official GitHub releases](https://github.com/termux/termux-app/releases). F-Droid is an open-source Android app store. |
+| **Terminal** | For A/B, use [Termux from F-Droid](https://f-droid.org/en/packages/com.termux/) or [official GitHub releases](https://github.com/termux/termux-app/releases). F-Droid is an open-source Android app store. Path A won't run in Termux from Google Play ([options](troubleshooting.md#termux-from-google-play-has-issues)). |
 | **Subscription** | Claude Pro, Max, Team, Enterprise, or Console account (provides the API access Claude Code requires) |
 | **Network** | Active internet connection (Claude Code streams from Anthropic's API) |
 | **Node.js** | Required only for pinned `2.1.112`; its installer supplies it. Native A/B/C do not need a separate Node install. |
@@ -52,12 +52,12 @@ This guide covers three installation paths. Pick one before you start.
 |---|---|---|---|
 | **Best for** | Smallest install, latest claude, auto-updates | Full Ubuntu environment alongside Claude Code | Builds exposing Linux development environment; separate Linux kernel |
 | **Setup time** | 5-10 min | ~10-15 min | ~20 min |
-| **Disk usage** | ~280 MB base install; about 200 MB more if you accept recommended packages | ~2 GB | ~2 GB |
+| **Disk usage** | ~280 MB base install, more if you add the developer tools | ~2 GB | ~2 GB |
 | **Ongoing maintenance** | Wrapper update and rollback | Ubuntu packages plus Anthropic's updater | Debian packages plus Anthropic's updater |
 | **Install method** | Patched linux-arm64 binary via glibc-runner | Anthropic installer inside Ubuntu | Anthropic installer inside the VM |
 | **Node.js required** | No for native; **yes for pinned `2.1.112`** (its installer supplies it) | No | No |
-| **Device support** | Newer ARM64 lab phones; Android 8–10 use the pinned fallback | ARM64 lab phones, including older Android | Builds exposing Linux development environment; lab checks cover Android 17 |
-| **Evidence** | Dated checks on newer lab phones | Dated lab observations, including older Android | Experimental; two named lab Pixels |
+| **Device support** | ARM64 lab phones, including Android 8 and 10 | ARM64 lab phones, including older Android | Builds exposing Linux development environment; lab checks cover Android 17 |
+| **Evidence** | Dated lab checks, including older Android | Dated lab observations, including older Android | Experimental; two named lab Pixels |
 
 Setup times and disk sizes above are estimates, not benchmarks. Upstream binaries and package sizes change. Device support is bounded by the [dated observations](device-compatibility.md).
 
@@ -119,12 +119,14 @@ Path A runs Anthropic's Linux ARM64 binary through Termux's `glibc-runner` compa
 ### Step 1: Run install.sh
 
 > [!IMPORTANT]
-> **Android 8, 9, or 10? Use the pinned option below instead.** The current native binary failed on the older lab phones. You can also choose [Path B](#path-b-proot-distro-ubuntu).
+> **Android 8 or 10?** Since 3.0.0, the native install below works on the Android 8 and 10 phones tested, the Galaxy S7 and Moto G7 Power. Other Android 8 and 10 phones, and Android 9, haven't been tested yet. **Already on the old pinned `2.1.112`?** Use the [migration steps](#upgrading-from-a-pinned-v2x-install) instead; they keep your chats, login and settings.
 
 <a id="android-8-9-and-10-pinned-fallback"></a>
 
 <details>
-<summary><strong>Android 8–10, or choosing fixed Claude Code 2.1.112</strong></summary>
+<summary><strong>Legacy fallback: fixed Claude Code 2.1.112</strong></summary>
+
+Use this only if the native install fails its startup check on your phone, or if you want a fixed release that never updates.
 
 **Reinstalling over an existing setup? Back up your Claude settings first.** The current pinned installer can replace a `settings.json` it cannot parse. Keep a separate copy of `~/.claude/settings.json` before rerunning it.
 
@@ -150,12 +152,12 @@ curl -fsSL https://raw.githubusercontent.com/ferrumclaudepilgrim/claude-code-and
 bash install.sh
 ```
 
-The installer starts with two yes/no questions:
+A new install starts with two yes/no questions. Type `y` or `n`; Enter on its own asks again. Press `?` at either one for details.
 
-- **Fresh Termux install?** Yes takes the package maintainer's config defaults during upgrades. No preserves your existing config files.
-- **Install recommended packages?** Yes adds the common-tool bundle (about 200 MB). **The current installer still includes `termux-api` in that bundle.** To leave it out, answer **No** and choose from [Common packages](#recommended-common-packages) afterward. It does not install the companion app or grant Android permissions.
+- **Developer tools?** The commands Claude reaches for: Git, the GitHub CLI, Python, compilers, PDF tools, tmux and more. Press `?` for the full list.
+- **Termux:API commands?** Lets Claude use phone features through the separate Termux:API app and the permissions you give it. [What those expose](security-model.md#what-termuxapi-permissions-expose).
 
-It normally continues without further input. If the native startup check definitely crashes, it asks whether to install the pinned fallback.
+It normally continues without further input. If the native startup check fails, it stops, keeps any existing install, and points to [Path B](#path-b-proot-distro-ubuntu) or the legacy pinned installer.
 
 #### For the curious / developers:
 
@@ -164,11 +166,10 @@ It normally continues without further input. If the native startup check definit
 <details>
 <summary>What install.sh changes</summary>
 
-- Updates Termux packages, installs `curl` and `jq`, and enables the glibc package repository.
+- Updates Termux packages, installs `curl`, `jq`, `which` and Termux's execution support, and enables the glibc package repository. A small compiled helper is included in the installer; no phone compiler is needed.
 - Installs `glibc-runner` and `patchelf-glibc`, then downloads the current Linux ARM64 Claude binary. A recent binary is a few hundred megabytes; sizes change.
 - Checks its SHA-256 against Anthropic's manifest, then patches its ELF interpreter to use glibc-runner. Both download and manifest come from Anthropic, so this checks transfer integrity rather than independently authenticating a compromised upstream.
-- Creates the launcher at `$PREFIX/bin/claude` and merges `autoUpdates: false` into Claude settings. The wrapper handles updates; other settings are retained and stale `env.LD_PRELOAD` is removed.
-- Writes a DNS preload using Google's `8.8.8.8` and `8.8.4.4` for the bundled runtime resolver. An existing nonempty helper is kept. Read the [DNS tradeoff](security-model.md#path-as-dns-resolver-default) if you use private or VPN-provided DNS.
+- Backs up `~/.claude/settings.json`, creates the launcher at `$PREFIX/bin/claude`, and merges `autoUpdates: false` and Termux's execution support into Claude settings, so portable scripts and Claude's built-in search both work. The wrapper handles updates; other settings are retained.
 
 Version discovery uses the npm registry; binaries and manifests come from `https://downloads.claude.ai/claude-code-releases/`. **The native route does not require Node.js.** The pinned route above does.
 
@@ -193,10 +194,12 @@ On first launch, claude opens its welcome wizard (theme selection, project trust
 **It checks for updates, checks startup when needed, and launches Claude.**
 
 1. **Update if due.** Normally checks once per day. One launch downloads while others use the cached version. Full binaries are checked and patched before adoption. Some network/checksum failures retry in about an hour; other failures wait for the daily check.
-2. **Check startup if needed.** An unverified candidate gets a probe with a default 45-second timeout. Definite crashes are blocklisted; an inconclusive result is not a pass. Available cached candidates may be tried.
-3. **Launch.** Loads the DNS helper, unsets Termux's incompatible `LD_PRELOAD`, then passes arguments and output through. A verified candidate skips the probe and interpreter recheck.
+2. **Check startup if needed.** An unverified candidate gets a probe with a default 45-second timeout. Definite crashes are blocklisted; an inconclusive result is not a pass. It checks again after a Termux update. Available cached candidates may be tried.
+3. **Launch.** Starts Claude through the compiled helper, which keeps Termux's execution support for tool commands, then passes arguments and output through. A verified candidate skips the probe and interpreter recheck.
 
-A startup probe is not a full feature test or an isolated sandbox. It uses a temporary HOME but can still inherit configuration or project hooks. See [probe limits](security-model.md#path-a-download-trust-and-startup-probes).
+On a terminal it shows each step of the update. Ctrl+C while the update downloads or is tested skips it and starts the version you already have.
+
+A startup probe is not a full feature test or a sandbox. It runs with its own HOME, settings and working directory. See [probe limits](security-model.md#path-a-download-trust-and-startup-probes).
 
 Force an update check:
 
@@ -212,11 +215,11 @@ State lives in `~/.local/share/claude/versions/`:
 
 | File | Purpose |
 |---|---|
-| Versioned binaries | After a successful update, keeps the newest and one earlier installed version. The earlier one is not guaranteed to work. |
+| Versioned binaries | After a successful update, removes older versions except the one just installed and the previously verified one, if any. The earlier one is not guaranteed to work. While any Claude session started by this launcher is open, or a session record can't be checked, it removes none until a later update. |
 | `.verified` | Remembers the last version that passed the startup probe. |
 | `.blocklist` | Remembers versions that definitely crashed, so they are skipped. |
 
-Each binary is a few hundred megabytes. An update downloads a candidate **before** pruning, so allow space for three binaries temporarily. There is currently no wrapper option to turn automatic downloads or the retained copy off. `DISABLE_AUTOUPDATER` does not disable this wrapper's update check.
+Each binary is a few hundred megabytes. An update downloads a candidate **before** pruning, so allow space for three binaries temporarily, and more if Claude sessions stay open across updates. There is currently no wrapper option to turn automatic downloads or the retained copy off. `DISABLE_AUTOUPDATER` does not disable this wrapper's update check.
 
 **Retry a previously rejected version only when you mean to.** This command removes the entire list of remembered crash exclusions:
 
@@ -230,11 +233,13 @@ It does not delete binaries, settings, credentials, or conversations. Cached ver
 
 Automatic. The wrapper checks for new versions on launch (once per 24 hours, or immediately with `--update-now`). You don't run anything to update.
 
-Use `claude --update-now` to request a check sooner. There is currently no option to postpone or disable the wrapper's automatic checks.
+Re-running `install.sh` over this repo's native Path A launcher refreshes the launcher, then checks once for a newer release. If that check fails, the refresh still finishes with the version you had.
+
+Use `claude --update-now` to request a check sooner. Ctrl+C while an update downloads or is tested skips it for about an hour; there is no setting to turn the checks off.
 
 ### Upgrading from a pinned v2.x install
 
-If you installed with an earlier version of this repo, you may be on the pinned npm install (Claude Code `2.1.112`, with the in-process auto-updater disabled). To move to the v2.9.0 architecture without losing your work, use the migration script:
+If you installed with an earlier version of this repo, you may be on the pinned npm install (Claude Code `2.1.112`, with the in-process auto-updater disabled). To move to the current native setup without losing your work, use the migration script:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ferrumclaudepilgrim/claude-code-android/main/migrate.sh -o migrate.sh
@@ -246,8 +251,9 @@ Close any running `claude` sessions first. The script refuses to run while one i
 What it does:
 
 - Backs up `~/.claude`, `~/.claude.json`, and `~/.bashrc` to a timestamped folder before changing anything, and writes a `restore.sh` that restores those backed-up user-data files. It does not reinstall the old executable; use the [pinned installer](#android-8-9-and-10-pinned-fallback) if you need to return to `2.1.112`.
-- Downloads, checksum-verifies, patches, and launch-tests the latest claude binary, then removes the old pinned install and drops in the auto-updating wrapper. A definite probe crash stops migration before removal of the old install. An inconclusive probe can continue, so it does not prove startup. Failures after removal can require the timestamped backup and its `restore.sh`; keep them until you have checked the new setup.
-- Merges `~/.claude/settings.json` in place. Existing hooks, permissions, and other settings remain, with two deliberate changes: `autoUpdates` becomes `false` and `env.LD_PRELOAD` is removed. If the settings file is a symlink, migration changes its target in place.
+- Asks the same two questions as `install.sh`, then asks before it changes anything.
+- Downloads, checksum-verifies, patches, and launch-tests the latest claude binary, then drops in the auto-updating wrapper and removes the old pinned install. If the launch test fails or can't finish, migration stops and the old install stays. Keep the backup until you have checked the new setup.
+- Backs up and merges `~/.claude/settings.json` in place. Existing hooks, permissions, and other settings remain, with two deliberate changes: `autoUpdates` becomes `false` and `env.LD_PRELOAD` is set to Termux's execution support. If the settings file is a symlink, migration changes its target in place.
 
 **Before restoring a migration backup:** `restore.sh` replaces the current `~/.claude` directory and overwrites the backed-up `.claude.json` and `.bashrc`. Save any work or configuration created since migration first. Restore does not undo package upgrades or executable changes. Backups retain symlinks, not external targets, so changes to a linked settings file outside the backup are not rolled back.
 
@@ -263,6 +269,7 @@ Close Claude sessions, then run in **ordinary Termux**:
 rm -f "$PREFIX/bin/claude"
 rm -f ~/.local/bin/claude
 rm -rf ~/.local/share/claude
+rm -rf "$PREFIX"/libexec/claude-code-android "$PREFIX"/libexec/claude-code-android.*
 ```
 
 **Optional support-package removal:** only if no other tools need these packages:
@@ -271,7 +278,7 @@ rm -rf ~/.local/share/claude
 pkg uninstall -y glibc-runner patchelf-glibc glibc-repo
 ```
 
-The installer also added a PATH entry to `~/.bashrc` and changed `autoUpdates` in Claude settings. Those settings remain after executable removal; review them if you are replacing the setup.
+The installer also added a PATH entry to `~/.bashrc` and set `autoUpdates` and `env.LD_PRELOAD` in Claude settings. Those settings remain after executable removal; review them if you are replacing the setup.
 
 For a full data purge, back up anything you need and then remove `~/.claude` and `~/.claude.json` separately. That deletes settings, credentials, hooks, skills, agents, project state, and local session history; it is not required to uninstall the executable.
 
@@ -292,10 +299,10 @@ This retains your Claude user data. Remove obsolete `DISABLE_AUTOUPDATER` entrie
 
 ## Recommended Common Packages
 
-**Pick the tools you need.** This manual common-tool list leaves Termux:API out:
+**Pick the tools you need.** The installer's developer tools question covers most of these. This manual list leaves Termux:API out:
 
 ```bash
-pkg install git gh wget jq python openssh tree proot proot-distro make clang file xxd htop bat fzf -y
+pkg install git gh wget jq python openssh tree proot proot-distro make clang file xxd htop bat fzf poppler tmux -y
 ```
 
 | Package | What it's for |
@@ -316,6 +323,8 @@ pkg install git gh wget jq python openssh tree proot proot-distro make clang fil
 | `htop` | Interactive process monitor |
 | `bat` | `cat` with syntax highlighting and paging |
 | `fzf` | Fuzzy finder |
+| `poppler` | PDF tools; Claude needs `pdftoppm` to read PDFs |
+| `tmux` | Keeps terminal sessions running when a window closes |
 
 ---
 
@@ -327,7 +336,7 @@ Claude Code does not need this. If you want Android integrations such as battery
 pkg install termux-api
 ```
 
-Also install the **Termux:API companion app from the same source as Termux** and grant only the Android permissions you need. The current installer also includes the command package if you accept its recommended-tool bundle. To leave it out, decline that bundle and use the manual package list above. [What those grants expose](security-model.md#what-termuxapi-permissions-expose).
+Also install the **Termux:API companion app from the same source as Termux** and grant only the Android permissions you need. The installer asks about it separately; type `y` or `n`, since there is no default. [What those grants expose](security-model.md#what-termuxapi-permissions-expose).
 
 ---
 
@@ -362,7 +371,7 @@ If the setup is unclear, use [Which setup am I on?](troubleshooting.md#which-set
 
 ## Tested Devices
 
-The canonical evidence table is **[Device Compatibility and Evidence](device-compatibility.md)**. It puts device methods and outcomes in one table, with lab, community, and contributor evidence clearly marked. Keeping the matrix there prevents this procedure from drifting away from the evidence.
+Tested phones and their results are in **[Device Compatibility and Evidence](device-compatibility.md)**: one table, with lab, community and contributor results marked.
 
 [Submit a device report](https://github.com/ferrumclaudepilgrim/claude-code-android/issues/new?template=device_report.yml) if you have tested on hardware not listed there.
 
@@ -377,6 +386,10 @@ A full Ubuntu Linux environment inside Termux, with standard `/tmp`, `/etc`, and
 - You want a full Linux environment (apt, standard paths, /tmp works natively)
 - You plan to run other Linux tools alongside Claude Code
 - You prefer the upstream installer over the patched-binary approach
+- Your Termux came from Google Play, where Path A can't run
+
+> [!NOTE]
+> **Path B in Termux from Google Play is not fully tested and not the recommended setup.** It installed on one phone, but sign-in and real use weren't checked. A [community report](https://github.com/ferrumclaudepilgrim/claude-code-android/issues/12) describes it working, so it is likely to work. Termux from F-Droid or GitHub is still the recommended source.
 
 ### Step 1: Set up Ubuntu
 
@@ -559,9 +572,11 @@ claude
 
 Add the PATH line to Debian's `~/.bashrc` if it is not already there. The [AVF installation section](avf-guide.md#claude-code-installation-inside-avf) includes the full procedure.
 
+**Signing in:** Android asks whether to allow port forwarding for the Terminal while `claude` signs in. If you don't see the prompt, pull down the notification shade. Until you accept it, the browser shows a network error and the terminal keeps waiting. (Seen on a Pixel 6 with Android 17, 2026-12-12.)
+
 [Try your first task](#try-one-small-task) inside Debian.
 
-For everything else (Memory size, Display resolution, Keep awake, Recovery, ADB hardware bridge (ADB, Android Debug Bridge, is a command-line tool for communicating with a connected Android device), known issues), see the dedicated guide: **[docs/avf-guide.md](avf-guide.md)**. Path C re-verified on Pixel 6 and Pixel 10 Pro running Android 17 on 2026-05-26.
+For everything else (Memory size, Display resolution, Keep awake, Recovery, ADB hardware bridge (ADB, Android Debug Bridge, is a command-line tool for communicating with a connected Android device), known issues), see the dedicated guide: **[docs/avf-guide.md](avf-guide.md)**. Its first lines say when each part was last checked on a phone.
 
 ### Update Path C
 
@@ -655,8 +670,8 @@ Inside a running session, use `/compact` to compress the conversation context. T
 
 The original native-Termux route pinned the JavaScript release `2.1.112`. The move to platform-native packaging in `2.1.113` left Android without a supported npm binary: [upstream issue #50270](https://github.com/anthropics/claude-code/issues/50270) remains open as checked on 2026-10-25.
 
-Version 2.9.0 added the glibc-runner workaround for the Linux ARM64 binary, based on [the upstream discussion](https://github.com/anthropics/claude-code/issues/50270#issuecomment-4467292215). It brings current releases to compatible phones; it does not make them official Android builds. The Node-based pinned option remains available for older devices or people choosing that fixed release. See the [changelog](../CHANGELOG.md#290---2026-05-29) for the implementation history.
+Version 2.9.0 added the glibc-runner workaround for the Linux ARM64 binary, based on [the upstream discussion](https://github.com/anthropics/claude-code/issues/50270#issuecomment-4467292215). It brings current releases to compatible phones; it does not make them official Android builds. The Node-based pinned option remains available as a legacy fallback. See the [changelog](../CHANGELOG.md#290---2026-05-29) for the implementation history.
 
 ---
 
-Documentation reviewed: 2026-10-25. Device observations retain their original dates; no new phone tests were performed.
+Last reviewed 2026-12-13. Each device observation keeps the date it was made.

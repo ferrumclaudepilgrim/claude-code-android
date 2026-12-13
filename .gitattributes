@@ -8,6 +8,10 @@
 *.yml  text eol=lf
 *.yaml text eol=lf
 *.json text eol=lf
+native/*.c text eol=lf
+native/*.in text eol=lf
+native/runtime-payload.env text eol=lf
+native/runtime-payload.b64 text eol=lf
 LICENSE text eol=lf
 
 # Binary assets (no text conversion).

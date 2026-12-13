@@ -16,9 +16,8 @@ Running a coding agent on a personal phone puts a powerful shell next to persona
 | **Termux:API** | Permission-backed phone features | Install deliberately and grant only the needed permissions. |
 | **ADB** | Selected system services, screen/input controls, settings, and diagnostics | Separate debug identity; pair only for tasks that need it. |
 | **MCP, web, and shell networking** | Remote services and data entering or leaving the agent's context | Review each channel, its operator, and its access. |
-| **Path A's DNS helper** | Runtime resolver queries default to Google DNS | Check the tradeoff if you depend on private or VPN-provided DNS. |
 
-`install.sh` does not grant Android permissions, enable shared storage/ADB, configure MCP, or install optional hooks. **Its current recommended-tool bundle does include the Termux:API command package.** That does not install the companion app or grant permissions, but an existing companion's grants may already be usable. For a deliberate manual choice, see [optional API setup](install.md#termuxapi-explicit-optional-setup).
+`install.sh` does not grant Android permissions, enable shared storage/ADB, configure MCP, or install optional hooks. **It installs the Termux:API command package only if you type `y` at that question.** That does not install the companion app or grant permissions, but an existing companion's grants may already be usable. For a deliberate manual choice, see [optional API setup](install.md#termuxapi-explicit-optional-setup).
 
 ## Ordinary Termux Filesystem and Shell Access
 
@@ -48,25 +47,22 @@ Claude Code itself does not require this integration. Revoke grants you no longe
 
 Wireless debugging opens a network listener and uses pairing keys. Pair on a trusted network, then disable it when finished. A compromised paired client remains a risk. Developer options alone do not enable ADB. Follow [ADB setup and limits](add-ons/adb-wireless.md) when you need it.
 
+## Path C (AVF): A Different Trust Boundary
+
+Path C runs Claude Code inside a full Linux VM instead of inside Termux, so the boundaries above don't quite apply. The VM's default user has passwordless sudo, and SSH is installed but off by default. Android's Port control gates which VM ports are reachable from the rest of the phone. Never switch on port 5037 (the adb server) there: once ADB is paired, anything that can reach it could install apps, read storage, and run commands on the phone. See the AVF guide's [security defaults](avf-guide.md#security-defaults-users-should-be-aware) for the full list and how to harden them.
+
 <a id="path-a-forces-google-dns-for-claude-codes-own-lookups"></a>
+<a id="path-as-dns-resolver-default"></a>
 
-## Path A's DNS Resolver Default
+## Path A and DNS
 
-Path A preloads `~/.local/share/claude/setdns.js` through `BUN_OPTIONS`. Its default is:
-
-```javascript
-require("dns").setServers(["8.8.8.8", "8.8.4.4"])
-```
-
-This works around an observed connectivity hang. It changes a resolver in Claude's bundled runtime, not Android's system DNS. Paths B/C do not use it; an existing nonempty helper is retained and can differ.
-
-**Queries using that resolver go to Google instead of your configured private resolver.** This does not prove every network lookup uses it or that packets bypass a VPN tunnel. Node's [DNS reference](https://nodejs.org/api/dns.html#dnssetserversservers) distinguishes `resolve`/`reverse` from `lookup`; this repo's runner checks `dns.resolve4`, not every network path. Changing servers is possible, but an unreachable replacement can bring the hang back. See [DNS troubleshooting](troubleshooting.md#claude-hangs-on-checking-connectivity--etimeout--api-error-on-every-message).
+Since 3.0.0, Path A doesn't change how Claude Code looks up names. Launchers 2.9.3 to 2.9.5 loaded a helper, `~/.local/share/claude/setdns.js`, that sent Claude Code's own lookups to Google's `8.8.8.8` and `8.8.4.4` instead of your private or VPN-provided DNS server. Claude Code 2.1.339 and later ignore that helper, and re-running `install.sh` replaces the launcher with one that doesn't load it. A leftover `setdns.js` is unused and safe to delete. See [the connectivity hang](troubleshooting.md#claude-hangs-on-checking-connectivity--etimeout--api-error-on-every-message).
 
 ## Path A Download Trust and Startup Probes
 
 Path A downloads the binary and checksum manifest from Anthropic, verifies the hash, then patches the binary. This catches transfer corruption, not a compromised source serving both files. You also trust this repository's installer and launcher.
 
-The wrapper's `--init-only` probe checks startup, not all features. A temporary HOME does not guarantee isolation: the working directory and variables such as `CLAUDE_CONFIG_DIR` remain inherited. Current upstream docs say this mode can run Setup and SessionStart hooks. Do not treat the probe as a sandbox. [CLI reference](https://code.claude.com/docs/en/cli-reference) · [Settings](https://code.claude.com/docs/en/settings).
+The wrapper's `--init-only` probe checks startup, not all features. It runs with its own HOME, user settings and working directory, but still as Termux's app user, with most other environment variables inherited. Current upstream docs say this mode can run Setup and SessionStart hooks. Do not treat the probe as a sandbox. [CLI reference](https://code.claude.com/docs/en/cli-reference) · [Settings](https://code.claude.com/docs/en/settings).
 
 ## MCP, OAuth, Web, and Shell Networking
 
@@ -89,7 +85,7 @@ Filtering one channel does not filter the others. This repository provides no ge
 | [Fingerprint gate](add-ons/fingerprint-gate.md) | Biometric confirmation for matched Bash strings | No coverage of unmatched forms, other tools, or all hook failures. |
 | [Project instructions (`CLAUDE.md`)](add-ons/project-instructions.md) | Record your environment, scope, and preferences | Instructions are not runtime permission enforcement. |
 
-The hook examples are optional and need integration/failure testing. Current Claude Code has [sandbox controls](https://code.claude.com/docs/en/sandboxing), but verify support on your Android path before claiming an OS boundary. The [permissions reference](https://code.claude.com/docs/en/permissions) is authoritative for your installed release.
+The hook examples are optional and need integration/failure testing. Current Claude Code has [sandbox controls](https://code.claude.com/docs/en/sandboxing), but verify support on your Android path before claiming an OS boundary. The [permissions reference](https://code.claude.com/docs/en/permissions) has the details for your installed version.
 
 ## Recommended Setup for Minimal Risk
 
@@ -99,4 +95,4 @@ The hook examples are optional and need integration/failure testing. Current Cla
 4. Avoid unattended jobs combining sensitive phone access with broad networking.
 5. Keep recoverable backups outside the agent's writable scope.
 
-Documentation reviewed: 2026-10-25. No new device or sandbox verification was performed.
+Last reviewed 2026-12-13 (docs only, no new phone tests).

@@ -1,0 +1,214 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# The shell owns update policy; the compiled helper preserves embedded argv[0].
+VERSIONS_DIR="@VERSIONS_DIR@"
+PREFIX="@PREFIX@"
+GLIBC_LD="@GLIBC_LD@"
+LIBC_PATH="@LIBC_PATH@"
+PATCHELF="@PATCHELF@"
+NATIVE_LAUNCHER="@NATIVE_LAUNCHER@"
+NATIVE_SHIM="@NATIVE_SHIM@"
+TERMUX_EXEC="@TERMUX_EXEC@"
+RUNTIME_ID="@RUNTIME_ID@"
+NATIVE_LAUNCHER_SHA256="@NATIVE_LAUNCHER_SHA256@"
+NATIVE_SHIM_SHA256="@NATIVE_SHIM_SHA256@"
+STAMP="$VERSIONS_DIR/.last-update-check"
+# The installer's final check gives a private copy of the version records.
+BLOCKLIST="${CC_RECORDS_DIR:-$VERSIONS_DIR}/.blocklist"
+VERIFIED="${CC_RECORDS_DIR:-$VERSIONS_DIR}/.verified"
+unset CC_RECORDS_DIR
+RATE_LIMIT=86400
+
+@FUNCTIONS@
+
+if ! cc_native_ready; then
+  echo '[claude] native execution components are missing or changed; rerun install.sh.' >&2
+  exit 70
+fi
+
+retry_update_soon() {
+  retry_at=$(( $(date +%s) - RATE_LIMIT + 3600 ))
+  touch -d "@$retry_at" "$STAMP" 2>/dev/null || rm -f "$STAMP"
+}
+record_verified() {
+  local context
+  context="$(cc_context "$2")" || return 1
+  printf '%s\t%s\n' "$1" "$context" > "$VERIFIED.$$.tmp" && mv -f "$VERIFIED.$$.tmp" "$VERIFIED"
+}
+is_blocked() {
+  grep -qxF "$(printf '%s\t%s' "$1" "$2")" "$BLOCKLIST" 2>/dev/null
+}
+record_blocked() {
+  local context
+  context="$(cc_context "$2")" || return 1
+  printf '%s\t%s\n' "$1" "$context" >> "$BLOCKLIST"
+}
+
+force_update=0
+args=()
+for a in "$@"; do
+  if [ "$a" = --update-now ]; then force_update=1; else args+=("$a"); fi
+done
+should_check=0
+if [ "$force_update" = 1 ] || [ ! -f "$STAMP" ]; then
+  should_check=1
+else
+  now=$(date +%s)
+  last=$(stat -c%Y "$STAMP" 2>/dev/null || echo 0)
+  [ $((now-last)) -ge "$RATE_LIMIT" ] && should_check=1
+fi
+# The installer's final version check asks for no update on that one call.
+# The flag is not passed on to Claude.
+[ "${CC_SKIP_UPDATE_CHECK:-}" = 1 ] && should_check=0
+unset CC_SKIP_UPDATE_CHECK
+
+# Status lines go only to a person at a terminal: 'claude -p', pipes and
+# captured output stay as quiet as before.
+cc_tell=0
+if [ -t 1 ] && [ -t 2 ]; then cc_tell=1; fi
+for a in "${args[@]}"; do case "$a" in -p|--print) cc_tell=0 ;; esac; done
+cc_say() { [ "$cc_tell" = 1 ] && printf '[claude] %s\n' "$1" >&2; return 0; }
+
+if [ "$should_check" = 1 ]; then
+  LOCK="$VERSIONS_DIR/.update.lock"
+  if [ -d "$LOCK" ]; then
+    lock_age=$(( $(date +%s) - $(stat -c%Y "$LOCK" 2>/dev/null || echo 0) ))
+    # A slow download has no total time limit, so an old lock can still belong
+    # to a running updater. It is stale only when old and its updater is gone.
+    lock_pid=$(cat "$LOCK/pid" 2>/dev/null || echo '')
+    if [ "$lock_age" -ge 900 ] && ! { [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; }; then
+      rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null
+    fi
+  fi
+  # The update runs in a subshell so Ctrl+C skips it: the subshell removes its
+  # partial download, schedules a retry in an hour and exits, and this launch
+  # continues with the current version.
+  trap ':' INT
+  (
+  tmp=''
+  trap 'rm -f "$tmp"; retry_update_soon; cc_say "update skipped, retry in 1h"; exit 130' INT
+  if mkdir "$LOCK" 2>/dev/null; then
+    echo "$BASHPID" > "$LOCK/pid" 2>/dev/null || true
+    trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null || true' EXIT
+    cc_say "update check (Ctrl+C skips)"
+    cleanup_now=$(date +%s 2>/dev/null || echo 0)
+    for stale_tmp in "$VERSIONS_DIR"/*.tmp; do
+      [ -f "$stale_tmp" ] && [ ! -L "$stale_tmp" ] || continue
+      stale_base=$(basename "$stale_tmp")
+      printf '%s' "$stale_base" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\.tmp$' || continue
+      stale_mtime=$(stat -c%Y "$stale_tmp" 2>/dev/null || echo 0)
+      [ $((cleanup_now-stale_mtime)) -gt 86400 ] && rm -f "$stale_tmp"
+    done
+    touch "$STAMP"
+    latest=$(curl -fsSL --max-time 5 https://registry.npmjs.org/@anthropic-ai/claude-code/latest 2>/dev/null | jq -r .version 2>/dev/null || echo '')
+    if printf '%s' "$latest" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+      new_bin="$VERSIONS_DIR/$latest"
+      tmp="$new_bin.$$.tmp"
+      # A release that crashed here is remembered by its version alone and not
+      # downloaded again; removing .blocklist allows a retry.
+      if [ ! -e "$new_bin" ] && [ ! -L "$new_bin" ] && ! grep -qxF "$latest" "$BLOCKLIST" 2>/dev/null; then
+        dl="https://downloads.claude.ai/claude-code-releases/$latest"
+        cc_say "downloading $latest"
+        # Fail on a stall (under 1 KB/s for 60 s), not on a total time cap, so
+        # a slow but moving download can finish.
+        dlrc=0
+        if [ "$cc_tell" = 1 ]; then
+          curl -fL --progress-bar --connect-timeout 30 --speed-limit 1024 --speed-time 60 "$dl/linux-arm64/claude" -o "$tmp" || dlrc=$?
+        else
+          curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 60 "$dl/linux-arm64/claude" -o "$tmp" 2>/dev/null || dlrc=$?
+        fi
+        if [ "$dlrc" = 0 ] && [ -s "$tmp" ]; then
+          cc_say "verifying $latest"
+          exp=$(curl -fsSL --max-time 5 "$dl/manifest.json" 2>/dev/null | jq -er '.platforms["linux-arm64"].checksum' 2>/dev/null || echo '')
+          act=$(sha256sum "$tmp" 2>/dev/null | cut -d' ' -f1)
+          if [ -z "$exp" ] || [ "$exp" != "$act" ]; then
+            rm -f "$tmp"; retry_update_soon
+            echo '[claude] update: release checksum unavailable or mismatched, using cached' >&2
+          elif ! chmod +x "$tmp" || ! LD_PRELOAD= "$PATCHELF" --set-interpreter "$GLIBC_LD" "$tmp" 2>/dev/null; then
+            rm -f "$tmp"
+            echo "[claude] update: patch failed on $latest, using cached" >&2
+          else
+            cc_say "testing $latest on this phone"
+            smoke_test "$tmp"; sc=$?
+            if [ "$sc" -eq 0 ]; then
+              # Keep the previous qualified payload for rollback. C coordinates
+              # retention with live leases, so sessions keep their exact version.
+              previous=$(cut -f1 "$VERIFIED" 2>/dev/null || echo '-')
+              printf '%s' "$previous" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || previous=-
+              # The tested version is being put in place; Ctrl+C no longer skips it.
+              trap '' INT
+              if mv -n "$tmp" "$new_bin" && [ ! -e "$tmp" ] && record_verified "$latest" "$new_bin"; then
+                env LD_PRELOAD="$TERMUX_EXEC" CC_NATIVE_MANAGE=1 "$NATIVE_LAUNCHER" --cc-prune-state "$VERSIONS_DIR" "$latest" "$previous" >/dev/null ||
+                  echo '[claude] update: updated, but old versions could not be cleaned up' >&2
+                cc_say "updated to $latest"
+              else
+                rm -f "$tmp"
+                echo "[claude] update: could not install $latest, keeping cached" >&2
+              fi
+            elif [ "$sc" -eq 1 ]; then
+              rm -f "$tmp"
+              printf '%s\n' "$latest" >> "$BLOCKLIST"
+              echo "[claude] update: $latest crashes on launch, keeping cached" >&2
+            else
+              rm -f "$tmp"
+              echo "[claude] update: could not verify $latest, keeping cached" >&2
+            fi
+          fi
+        else
+          rm -f "$tmp"; retry_update_soon
+          if [ "$dlrc" = 28 ]; then
+            echo '[claude] update: download timed out, using cached' >&2
+          else
+            echo '[claude] update: download incomplete, using cached' >&2
+          fi
+        fi
+      elif [ ! -e "$new_bin" ] && [ ! -L "$new_bin" ]; then
+        cc_say "skipping $latest, which crashed on this phone"
+      else
+        cc_say "up to date ($latest)"
+      fi
+    else
+      retry_update_soon
+      echo '[claude] update: could not query npm registry, using cached' >&2
+    fi
+    rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null
+    trap - EXIT
+  fi
+  ) || true
+  trap - INT
+fi
+
+# A verdict is meaningful only for this runtime environment and payload identity.
+# Legacy version-only cache/blocklist lines are ignored and re-evaluated safely.
+verified=$(cat "$VERIFIED" 2>/dev/null || echo '')
+bin=''
+for cand in $(ls -1 "$VERSIONS_DIR" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr); do
+  cpath="$VERSIONS_DIR/$cand"
+  [ -f "$cpath" ] && [ ! -L "$cpath" ] || continue
+  context=$(cc_context "$cpath") || continue
+  is_blocked "$cand" "$context" && continue
+  if [ "$verified" = "$(printf '%s\t%s' "$cand" "$context")" ]; then bin="$cpath"; break; fi
+  interp=$(LD_PRELOAD= "$PATCHELF" --print-interpreter "$cpath" 2>/dev/null || echo unknown)
+  if [ "$interp" != "$GLIBC_LD" ]; then
+    if ! LD_PRELOAD= "$PATCHELF" --set-interpreter "$GLIBC_LD" "$cpath" 2>/dev/null; then continue; fi
+  fi
+  # Same version, different context: Termux or a component changed underneath it.
+  [ "${verified%%[[:space:]]*}" = "$cand" ] && cc_say "re-testing after Termux change"
+  smoke_test "$cpath"; sc=$?
+  if [ "$sc" -eq 0 ]; then
+    record_verified "$cand" "$cpath" || continue
+    bin="$cpath"; break
+  elif [ "$sc" -eq 1 ]; then
+    record_blocked "$cand" "$cpath"
+    echo "[claude] $cand crashes in this environment; trying the previous version" >&2
+  else
+    echo "[claude] could not verify $cand; trying the previous version" >&2
+  fi
+done
+if [ -z "$bin" ]; then
+  echo '[claude] no verified working Claude Code version is available; rerun install.sh.' >&2
+  exit 1
+fi
+
+export CC_NATIVE_PAYLOAD="$bin" CC_NATIVE_STATE="$VERSIONS_DIR"
+unset CC_NATIVE_MANAGE
+exec env LD_PRELOAD="$TERMUX_EXEC" "$NATIVE_LAUNCHER" "${args[@]}"

@@ -99,4 +99,4 @@ For cron, start with a narrow tool set, a dedicated project directory, explicit 
 
 [Permissions](https://code.claude.com/docs/en/permissions) · [Subagents](https://code.claude.com/docs/en/sub-agents) · [CLI flags](https://code.claude.com/docs/en/cli-reference) · [Sandboxing](https://code.claude.com/docs/en/sandboxing) · [OWASP: excessive agency](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/)
 
-Documentation reviewed: 2026-10-25. No new device or permission-enforcement tests were performed.
+Last reviewed 2026-10-25 (docs only, no new phone tests).

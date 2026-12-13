@@ -211,4 +211,4 @@ The command does not request permissions or change settings. Review the JSON bef
 
 *Historical S26 Ultra program: native Termux, March 2026. Checked-in probe campaign: four ADB-shell runs, 2026-08-31.*
 
-*Documentation reviewed: 2026-10-25. No new sensor or Termux build tests were performed.*
+*Last reviewed 2026-10-25 (docs only, no new phone tests).*

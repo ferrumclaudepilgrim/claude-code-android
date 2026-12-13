@@ -1,22 +1,14 @@
 ╔══════════════════════════════════════════════════════╗
 ║  claude-code-android : Claims Verification           ║
-║  Date: 2026-05-16 17:22:28                           ║
+║  Date: 2026-12-13 01:39:20                           ║
 ║  Kernel: 4.9.206-perf+                               ║
 ╚══════════════════════════════════════════════════════╝
+Install type detected: native=0 pinned=1
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 1: Claude Code does not bundle a native arm64-android ripgrep binary
-  Test:  Inspect vendor/ripgrep/arm64-android/rg, should be missing or a user-created symlink
-  Platform dirs present:
-    COPYING
-    arm64-android
-    arm64-darwin
-    arm64-linux
-    arm64-win32
-    x64-darwin
-    x64-linux
-    x64-win32
-  Result: arm64-android/rg is a symlink → /data/data/com.termux/files/usr/bin/rg (user-supplied recovery)
+CLAIM 1: Device architecture is aarch64 (Claude Code requirement)
+  Test:  uname -m should report aarch64
+  uname -m: aarch64
   Verdict: PASS
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -26,66 +18,100 @@ CLAIM 2: File descriptor limits are queryable on this device (varies by device/A
   Verdict: PASS
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 3: install.sh locks the Claude Code install directory read-only (auto-updater protection)
-  Test:  Inspect permissions on the install dir; expect dr-x------ (no write bit)
-  Permissions: dr-x------
-  Result: directory is read-only; auto-updater cannot overwrite the pinned install
+CLAIM 3: claude is installed and 'claude --version' succeeds
+  Test:  claude --version exits 0 and prints non-empty output
+  CC_SKIP_UPDATE_CHECK=1 is set so this check cannot trigger a background
+  download; that is the same override install.sh uses for its own check.
+  Output: 2.1.112 (Claude Code)
   Verdict: PASS
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 4: Path B: Anthropic install.sh inside proot-distro Ubuntu installs claude binary
+CLAIM 4: [native] $PREFIX/bin/claude is a regular file, not a symlink
+  Test:  [ -f $PREFIX/bin/claude ] && [ ! -L $PREFIX/bin/claude ]
+  Verdict: SKIP. native launcher not detected on this device
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CLAIM 5: [native] ~/.local/share/claude/versions/ holds at least one installed version
+  Test:  the versions directory exists and has an x.y.z entry
+  Verdict: SKIP. native launcher not detected on this device
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CLAIM 6: [native] the native runtime (launcher, execpath.so) is present under $PREFIX/libexec/claude-code-android
+  Test:  launcher is an executable regular file; execpath.so is a regular file; neither is a symlink
+  Verdict: SKIP. native launcher not detected on this device
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CLAIM 7: [native] the installed launcher does not load the removed setdns.js DNS preload
+  Test:  the launcher script at $PREFIX/bin/claude contains no reference to setdns
+  Verdict: SKIP. native launcher not detected on this device
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CLAIM 8: [native] ~/.claude/settings.json has autoUpdates:false and a non-empty env.LD_PRELOAD
+  Test:  jq reads both fields from ~/.claude/settings.json
+  Verdict: SKIP. native launcher not detected on this device
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CLAIM 9: [pinned] the pinned install locks the Claude Code install directory read-only (auto-updater protection)
+  Test:  Inspect permissions on the install dir; expect dr-x------ (no write bit)
+  Permissions: dr-x------
+  Result: pinned install dir is read-only; auto-updater cannot overwrite the pin
+  Verdict: PASS
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CLAIM 10: [pinned] vendor/ripgrep/arm64-android/rg is missing or a user-supplied symlink (not a crashing stub)
+  Test:  Inspect vendor/ripgrep/arm64-android/rg under the pinned npm package
+  Platform dirs present:
+    COPYING
+    arm64-android
+    arm64-darwin
+    arm64-linux
+    arm64-win32
+    x64-darwin
+    x64-linux
+    x64-win32
+  Result: arm64-android/rg is a symlink -> /data/data/com.termux/files/usr/bin/rg (fix-ripgrep.sh / install-pinned.sh recovery)
+  Verdict: PASS
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CLAIM 11: Path B: Anthropic install.sh inside proot-distro Ubuntu installs claude binary
   Test:  If Ubuntu rootfs present, look for claude binary in standard paths
   Verdict: SKIP. proot-distro Ubuntu not installed (this is fine for Path A users)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 5: claude CLI accepts --tools for restricting tool access (cron safety)
+CLAIM 12: claude CLI accepts --tools for restricting tool access (cron safety)
   Test:  claude --help should mention --tools
   --tools flag present in help output
   Verdict: PASS
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 6: termux-sensor lists device sensors when Termux:API is functional
+CLAIM 13: termux-sensor lists device sensors when Termux:API is functional
   Test:  Run 'termux-sensor -l' with 5s timeout; expect JSON output
   Output: {|  "sensors": [|    "BMI160 Accelerometer",|
   Verdict: PASS
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 7: docs/ssrf-guard.md exists and is non-empty in this repo
-  docs/ssrf-guard.md: 118 lines
-  Verdict: PASS
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 8: docs/agent-permissions.md exists and is non-empty in this repo
-  docs/agent-permissions.md: 124 lines
-  Verdict: PASS
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 9: termux-battery-status returns valid JSON (Termux:API companion working)
+CLAIM 14: termux-battery-status returns valid JSON (Termux:API companion working)
   Test:  Run termux-battery-status with 8s timeout; expect JSON with 'percentage'
   JSON returned with percentage field
   Verdict: PASS
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 10: xdg-open is a symlink to termux-open (OAuth/browser-launch compatibility)
-  /data/data/com.termux/files/usr/bin/xdg-open → termux-open
+CLAIM 15: termux-open-url is available on PATH (OAuth browser integration, after installing termux-tools)
+  Test:  command -v termux-open-url
+  Found: /data/data/com.termux/files/usr/bin/termux-open-url
   Verdict: PASS
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 11: termux-fingerprint is available on PATH for biometric authentication
+CLAIM 16: termux-fingerprint is available on PATH for biometric authentication
   Found: /data/data/com.termux/files/usr/bin/termux-fingerprint
-  Verdict: PASS
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CLAIM 12: Device architecture is aarch64 (Claude Code requirement)
-  uname -m: aarch64
   Verdict: PASS
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 SUMMARY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  PASS: 11/12
-  FAIL: 0/12
-  SKIP: 1/12
+  PASS: 10/16
+  FAIL: 0/16
+  SKIP: 6/16
 
 Results saved to tests/results/moto-g(7)-power-android10.txt
 
@@ -94,4 +120,5 @@ Notes:
   FAIL: claim empirically does not hold on this device. Either the device differs
          from the doc's assumptions, or the doc is wrong. Submit a device report.
   SKIP: precondition not met (e.g., optional package not installed, companion app
-         not running). Re-run after installing the relevant package to test.
+         not running, or the check targets an install architecture this device
+         doesn't use). Re-run after installing the relevant package to test.

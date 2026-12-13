@@ -62,12 +62,16 @@ If your change touches `install.sh`, `migrate.sh`, or the launcher they write, a
 ```bash
 bash scripts/check-sync.sh           # the two installers must stay identical
 bash scripts/check-metadata.sh       # the version matches across README, changelog, and device page
+bash scripts/check-native-runtime.sh # embedded components match their recorded hashes and package metadata
+bash tests/native-runtime-tests.sh   # native handoff, child routing, and live-payload retention
 bash tests/wrapper-update-tests.sh   # launcher update, rollback, and preload behavior
 bash tests/installer-smoke-tests.sh  # install-time launch-probe classification
+bash tests/installer-routing-tests.sh # which earlier install is detected, npm removal, stop and restore messages
+bash tests/installer-prompt-tests.sh  # questions, package choices and endings
 bash tests/mutation-check.sh         # proves the tests fail when the code is broken
 ```
 
-One thing that catches people out: `install.sh` and `migrate.sh` contain two sections that must stay byte-identical, marked with `SYNC:BEGIN` and `SYNC:END`. If you change one, make the same change in the other, or `check-sync.sh` fails the build.
+One thing that catches people out: `install.sh` and `migrate.sh` contain four shared sections that must stay byte-identical: native components, the questions and optional packages, release resolution/download/patching, and the wrapper. They are marked with `SYNC:BEGIN` and `SYNC:END`. If you change one, make the same change in the other, or `check-sync.sh` fails the build.
 
 ### What the checks establish
 
@@ -77,7 +81,7 @@ Host regression tests and saved phone captures answer different questions:
 |---|---|
 | [`check-sync.sh`](../scripts/check-sync.sh) | Marked shared blocks in the installers agree. |
 | [`check-metadata.sh`](../scripts/check-metadata.sh) | README, compatibility, and changelog versions agree; it currently does not inspect `VERSION`. |
-| Wrapper, installer-smoke, SSRF, and mutation tests under [`tests/`](../tests) | Focused host regression checks with substituted calls or synthetic input; no phone compatibility guarantee. |
+| Native-runtime, wrapper, installer-smoke, installer-routing, installer-prompt, SSRF, and mutation tests under [`tests/`](../tests) | Focused host regression checks with substituted calls or synthetic input; no phone compatibility guarantee. |
 | [`verify-claims.sh`](../tests/verify-claims.sh) | Selected on-device checks that write a result file and may use ADB. It is not read-only and does not test every feature. |
 | [`device-release-runner.sh`](../tests/device-release-runner.sh) | A maintainer operation that installs, migrates, updates, and writes logs. It is not a user health check. |
 | Saved device `.txt` outputs | Historical 2026-05-16 environment and legacy observations, not current release acceptance. |
