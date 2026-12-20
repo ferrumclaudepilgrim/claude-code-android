@@ -221,7 +221,7 @@ for installer in "$INSTALL_SH" "$MIGRATE_SH"; do
   run_ending(){
     # run_ending DEV_RESULT API_RESULT -> output in $OUT, rc in $RC
     OUT="$( { cat "$h"; printf 'CC_EXTRAS_ASKED=1; CC_DEV_RESULT=%q; CC_API_RESULT=%q\n' "$1" "$2"
-              printf 'WRAPPER=/w; BINARY=/b; VER=9.9.9; SESS=0; BACKUP_DIR=/bk; STALE=\n'; printf '%s\n' "$ending"; } \
+              printf 'CCA_VERSION=0.0.0; WRAPPER=/w; BINARY=/b; VER=9.9.9; SESS=0; BACKUP_DIR=/bk; STALE=\n'; printf '%s\n' "$ending"; } \
             | "$BASH_BIN" /dev/stdin 2>&1 )"; RC=$?
   }
   if [ -n "$ending" ]; then

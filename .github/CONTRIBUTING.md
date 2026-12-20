@@ -61,7 +61,7 @@ If your change touches `install.sh`, `migrate.sh`, or the launcher they write, a
 
 ```bash
 bash scripts/check-sync.sh           # the two installers must stay identical
-bash scripts/check-metadata.sh       # the version matches across README, changelog, and device page
+bash scripts/check-metadata.sh       # the version matches across VERSION, README, changelog, device page, and installers
 bash scripts/check-native-runtime.sh # embedded components match their recorded hashes and package metadata
 bash tests/native-runtime-tests.sh   # native handoff, child routing, and live-payload retention
 bash tests/wrapper-update-tests.sh   # launcher update, rollback, and preload behavior
@@ -80,7 +80,7 @@ Host regression tests and saved phone captures answer different questions:
 | Check or evidence | What it establishes |
 |---|---|
 | [`check-sync.sh`](../scripts/check-sync.sh) | Marked shared blocks in the installers agree. |
-| [`check-metadata.sh`](../scripts/check-metadata.sh) | README, compatibility, and changelog versions agree; it currently does not inspect `VERSION`. |
+| [`check-metadata.sh`](../scripts/check-metadata.sh) | `VERSION`, the README badge, compatibility page, changelog, and each installer's `CCA_VERSION` agree. |
 | Native-runtime, wrapper, installer-smoke, installer-routing, installer-prompt, SSRF, and mutation tests under [`tests/`](../tests) | Focused host regression checks with substituted calls or synthetic input; no phone compatibility guarantee. |
 | [`verify-claims.sh`](../tests/verify-claims.sh) | Selected on-device checks that write a result file and may use ADB. It is not read-only and does not test every feature. |
 | [`device-release-runner.sh`](../tests/device-release-runner.sh) | A maintainer operation that installs, migrates, updates, and writes logs. It is not a user health check. |

@@ -28,5 +28,11 @@ file_version="$(tr -d '[:space:]' < "$VERSION_FILE")"
 grep -Fq "## [$readme_version] - " "$CHANGELOG" || \
   fail "CHANGELOG has no dated [$readme_version] release heading"
 grep -Fq '## [Unreleased]' "$CHANGELOG" || fail 'CHANGELOG has no [Unreleased] heading'
+for script in install.sh migrate.sh install-pinned.sh; do
+  script_version="$(sed -n 's/^CCA_VERSION="\([0-9][0-9.]*\)"$/\1/p' "$REPO_ROOT/$script")"
+  [ -n "$script_version" ] || fail "$script has no CCA_VERSION line"
+  [ "$script_version" = "$file_version" ] || \
+    fail "$script says CCA_VERSION=$script_version but VERSION says $file_version"
+done
 
 printf 'metadata check: repository version %s is consistent\n' "$readme_version"

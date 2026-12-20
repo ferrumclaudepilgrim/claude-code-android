@@ -207,6 +207,12 @@ Force an update check:
 claude --update-now
 ```
 
+Show which claude-code-android release wrote the launcher (also saved in `~/.local/share/claude/.cca-version`):
+
+```bash
+claude --cca-version
+```
+
 Update failures normally leave a cached binary available. **Recovery depends on a cached version that can run on this phone.**
 
 ### What the wrapper keeps on disk, and how to reset it

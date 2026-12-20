@@ -22,7 +22,7 @@ source_sha="$(cat "$root/native/launcher.c" "$root/native/execpath-shim.c" | sha
 # only transforms text; it neither evaluates the wrapper nor runs an installer.
 sed -e 's/\\/\\\\/g' -e 's/\$/\\$/g' -e 's/`/\\`/g' "$root/native/wrapper.sh.in" > "$temp/wrapper.escaped"
 while IFS= read -r line || [ -n "$line" ]; do
-  for name in VERSIONS_DIR PREFIX GLIBC_LD LIBC_PATH PATCHELF NATIVE_LAUNCHER NATIVE_SHIM TERMUX_EXEC RUNTIME_ID NATIVE_LAUNCHER_SHA256 NATIVE_SHIM_SHA256; do
+  for name in CCA_VERSION VERSIONS_DIR PREFIX GLIBC_LD LIBC_PATH PATCHELF NATIVE_LAUNCHER NATIVE_SHIM TERMUX_EXEC RUNTIME_ID NATIVE_LAUNCHER_SHA256 NATIVE_SHIM_SHA256; do
     line="${line//@$name@/\$$name}"
   done
   functions='$(declare -f cc_native_ready cc_merge_settings cc_context smoke_test)'
