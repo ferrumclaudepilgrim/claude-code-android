@@ -5,8 +5,9 @@
  *
  * The Bash wrapper retains update/selection policy. This small Bionic helper
  * preserves argv[0], pins the selected payload for child re-execution, and
- * replaces the Bionic execution preload before entering glibc. The exact GT
- * execpath shim routes embedded tools directly here, avoiding a shell shebang.
+ * replaces the Bionic execution preload before entering glibc. GT's exact
+ * interposers (execpath-shim.c, launcher-shim.c) send every start of Claude's
+ * binary here, avoiding a shell shebang.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -151,12 +152,44 @@ static int prune_state(const char *state,const char *keep,const char *previous) 
   if (failed) return error("some old payloads could not be removed",70);
   puts("pruned"); return 0;
 }
+/* GT's interposers are loaded here when they sent a start of Claude's binary
+ * here. Their "is this the launcher?" test compares /proc/self/exe with the
+ * launcher path built into them, which goes through RUNTIME_DIR, a symlink to
+ * the versioned runtime folder, so it never matches, and this launcher's own
+ * start of the payload would come back here forever. Restart once without
+ * them; the rest of LD_PRELOAD (Termux's execution support) stays. */
+static int restart_without_interposers(char **argv) {
+  static const char ours[]=RUNTIME_DIR "/";
+  const char *preload=getenv("LD_PRELOAD"),*p;
+  char kept[8192]; size_t used=0; int removed=0;
+  if (!preload) return 0;
+  kept[0]='\0';
+  for (p=preload; *p; ) {
+    size_t n=strcspn(p,": ");
+    if (n>=sizeof(ours)-1 && strncmp(p,ours,sizeof(ours)-1)==0) removed=1;
+    else if (n>0) {
+      if (used+n+2>sizeof(kept)) return error("preload list too long",70);
+      if (used) kept[used++]=':';
+      memcpy(kept+used,p,n); used+=n; kept[used]='\0';
+    }
+    p+=n;
+    while (*p==':'||*p==' ') p++;
+  }
+  if (!removed) return 0;
+  /* Android 8's loader reads an empty LD_PRELOAD as a library path. */
+  if ((used ? setenv("LD_PRELOAD",kept,1) : unsetenv("LD_PRELOAD"))!=0)
+    return error("cannot prepare native environment",70);
+  execv("/proc/self/exe",argv);
+  return error("launcher could not restart",127);
+}
 int main(int argc,char **argv) {
   const char *manage=getenv("CC_NATIVE_MANAGE");
   if (manage&&strcmp(manage,"1")==0) {
     if (argc!=5||strcmp(argv[1],"--cc-prune-state")!=0) return error("invalid management request",64);
     return prune_state(argv[2],argv[3],argv[4]);
   }
+  int restart=restart_without_interposers(argv);
+  if (restart!=0) return restart;
   const char *payload=getenv("CC_NATIVE_PAYLOAD"),*state=getenv("CC_NATIVE_STATE");
   if (!payload||!*payload||!state||!*state) return error("selected payload/state is unset",64);
   if (!plain_file(EXEC_SHIM)) return error("execution component missing; rerun installer",70);

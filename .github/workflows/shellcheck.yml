@@ -31,9 +31,6 @@ jobs:
       - name: Check embedded native runtime and generated sources
         run: bash scripts/check-native-runtime.sh
 
-      - name: Test native execution routing and retention
-        run: bash tests/native-runtime-tests.sh
-
       - name: Test generated wrapper
         run: bash tests/wrapper-update-tests.sh
 
@@ -48,6 +45,19 @@ jobs:
 
       - name: Test SSRF guard
         run: bash tests/ssrf-guard-tests.sh
+
+  # The execution shim (gtbuchanan/claude-code-termux, unchanged) contains ARM64
+  # code, so the suites that compile it run on an ARM64 runner.
+  native-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install test dependencies
+        run: sudo apt-get update && sudo apt-get install -y jq shellcheck gcc
+
+      - name: Test native execution routing and retention
+        run: bash tests/native-runtime-tests.sh
 
       - name: Run mutation checks
         run: bash tests/mutation-check.sh

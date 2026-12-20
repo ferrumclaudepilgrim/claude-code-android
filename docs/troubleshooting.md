@@ -21,6 +21,7 @@ If you haven't installed yet, see [install.md](install.md) first. For an Android
 | `Unsupported architecture: armhf` | [Unsupported architecture: armhf](#unsupported-architecture-armhf) |
 | Your own `npm install -g <package>` finishes but the package isn't there | [npm install fails silently (your own packages, not Claude Code)](#npm-install-fails-silently-your-own-packages-not-claude-code) |
 | `claude` dies instantly: `Bad system call`, a Bun crash, or `Segmentation fault` | [Claude crashes immediately on launch](#claude-crashes-immediately-on-launch) |
+| Claude can't search your files: `invalid ELF header`, `Bad system call` during a search, or Grep or Glob finds nothing | [Search fails with `invalid ELF header` (3.0.0)](#search-fails-with-invalid-elf-header-300) |
 | `error: Cannot read directory "/": EACCES` at startup, but Claude still works | [EACCES error printed at startup](#eacces-error-printed-at-startup) |
 | `claude doctor` exits with `Raw mode is not supported on the current process.stdin` | [`claude doctor` crashes](#claude-doctor-crashes) |
 | OAuth / browser sign-in fails, hangs, or the browser never opens | [OAuth / authentication fails on first launch](#oauth--authentication-fails-on-first-launch) |
@@ -33,6 +34,7 @@ If you haven't installed yet, see [install.md](install.md) first. For an Android
 | Reading a `.pdf` file fails with `pdftoppm is not installed` | [PDF reading fails ("pdftoppm is not installed")](#pdf-reading-fails-pdftoppm-is-not-installed) |
 | Hooks don't seem to run on native Path A | [Hooks on Termux native](#hooks-on-termux-native) |
 | `/voice` refuses to start, or you want the current status of voice support | [Voice mode not functional](#voice-mode-not-functional) |
+| Ubuntu login stops with `IS_IN_SYSENTER` or `signal 6` | [proot-distro issues](#proot-distro-issues) |
 | Hangs or no output inside `proot-distro login ubuntu` | [proot-distro issues](#proot-distro-issues) |
 | Claude hangs on startup and `node -v` says v24 | [Node.js v24 hangs](#nodejs-v24-hangs) |
 | ADB over Wi-Fi: pairing errors, drops after screen lock or reboot | [ADB Wireless Debugging](#adb-wireless-debugging) |
@@ -47,7 +49,7 @@ If you haven't installed yet, see [install.md](install.md) first. For an Android
 
 ### Which setup am I on?
 
-This repo's own version (currently 3.0.x) is a different number from Claude Code's own version (currently 2.1.x); the two are unrelated. `claude --version` reports Claude Code's number (2.1.x) on every setup, so it does not tell you which of this repo's installs you have. Some entries in this guide are labelled by version, for example "(v2.x install)" or "(Path A launchers 2.9.1 to 2.9.5)": those labels refer to *this repo's* install, not Claude Code's own version number.
+This repo's own version (currently 3.1.x) is a different number from Claude Code's own version (currently 2.1.x); the two are unrelated. `claude --version` reports Claude Code's number (2.1.x) on every setup, so it does not tell you which of this repo's installs you have. Some entries in this guide are labelled by version, for example "(v2.x install)" or "(Path A launchers 2.9.1 to 2.9.5)": those labels refer to *this repo's* install, not Claude Code's own version number.
 
 For native or pinned Path A, run the following in ordinary Termux to check the known install locations. It does not identify every custom install. For Path B, enter Ubuntu with `proot-distro login ubuntu`; Path C runs in Android's Linux Terminal.
 
@@ -79,11 +81,10 @@ If it prints **pinned install**, follow the entries labelled "(v2.x install)" an
 **You see:** running `claude` prints an update line to stderr and keeps running the version you already had, for example:
 
 ```
-sha256sum: .../versions/2.1.203.tmp: No such file or directory
-[claude] update: checksum mismatch on 2.1.203, using cached
+[claude] update: release checksum unavailable or mismatched, using cached
 ```
 
-or `[claude] update: download incomplete, using cached`. Claude still starts on the cached version; it just does not move up to the new release.
+or `[claude] update: download incomplete, using cached`. Launchers before 3.0.0 say `checksum mismatch on` and the version. Claude still starts on the cached version; it just does not move up to the new release.
 
 **Fix it:** force one clean update, in a single terminal with no other `claude` running:
 
@@ -98,7 +99,7 @@ curl -fsSL https://raw.githubusercontent.com/ferrumclaudepilgrim/claude-code-and
 bash install.sh
 ```
 
-Refreshing the native launcher retains your login and other settings, sets `autoUpdates: false`, and adds Termux's execution support for tool commands. The launcher discards failed candidate downloads. If the mismatch repeats, save the error and report it; do not bypass verification.
+Refreshing the native launcher retains your login and other settings, sets `autoUpdates: false`, and adds Termux's execution support for tool commands and this repo's search helper. The launcher discards failed candidate downloads. If the mismatch repeats, save the error and report it; do not bypass verification.
 
 <details>
 <summary><strong>Why it happens (background, optional)</strong></summary>
@@ -260,7 +261,7 @@ Then start Claude Code the normal way. The refreshed launcher tests startup for 
 
 **If it still crashes:** install the legacy pinned version, an older Claude Code that stays put:
 
-**Keep a separate copy of `~/.claude/settings.json` first.** The pinned installer can replace a settings file it cannot parse. It does not change your login.
+**Keep a separate copy of `~/.claude/settings.json` first.** The pinned installer adds a setting to it that turns updates off. It does not change your login.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ferrumclaudepilgrim/claude-code-android/main/install-pinned.sh -o install-pinned.sh
@@ -298,7 +299,7 @@ error: Cannot read directory "/": EACCES
 
 It shows up on `claude`, `claude --version`, and `claude mcp list`, but not on `claude --help`. Claude runs fine, sessions work, and the exit code is `0`.
 
-**Fix it:** refresh the launcher. Since 3.0.0 it loads no helper at startup, so there is no walk to print the line:
+**Fix it:** refresh the launcher. Since 3.0.0 it loads no DNS helper at startup, so there is no walk to print the line:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ferrumclaudepilgrim/claude-code-android/main/install.sh -o install.sh
@@ -505,6 +506,38 @@ This is how Termux is designed, not a bug in Claude Code or in this repo's insta
 
 ---
 
+### Search fails with `invalid ELF header` (3.0.0)
+
+**You see:** Claude says it can't search your files, or finds nothing when it should, sometimes with an error like this:
+
+```text
+rg: error while loading shared libraries: /data/data/com.termux/files/usr/glibc/lib/libc.so: invalid ELF header
+```
+
+On older phones it can say `Bad system call` during a search instead.
+
+**Fix:** close Claude, then download the installer again and run it in Termux. Don't reuse an `install.sh` you saved earlier; that one installs the old release.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ferrumclaudepilgrim/claude-code-android/main/install.sh -o install.sh
+bash install.sh
+```
+
+Your chats, login and settings stay. On some older phones it also adds a Termux package called `ripgrep`. Keep it, because Claude's search uses it. If you removed it, `pkg install ripgrep` brings search back.
+
+**Affected:** release 3.0.0, on Path A. On Path A and not sure which release you have? Run the fix anyway; it only updates you.
+
+<details>
+<summary><strong>Why it happens (background, optional)</strong></summary>
+
+Release 3.0.0 gives every program Claude starts Termux's execution support, a library for Termux's own programs. Claude's search tools are Claude's binary started again under another name (`rg`, `ugrep` or `bfs`), and that binary can't load the library. 3.1.0 sends those starts through the launcher, which swaps in a helper that binary can load. Android 8 and 10 also stop Claude's built-in ripgrep for a system call they don't allow (`openat2`), so on those phones Claude uses Termux's `ripgrep` (`USE_BUILTIN_RIPGREP=0` in `~/.claude/settings.json`).
+
+**Still not fixed:** a glibc program you run yourself from Claude's Bash tool, such as `$PREFIX/glibc/bin/patchelf`, fails to start with `error while loading shared libraries: libdl.so`. Clear the preload for that command: `env -u LD_PRELOAD $PREFIX/glibc/bin/patchelf --version`.
+
+</details>
+
+---
+
 ### Claude can't find a tool (jq / git / python / ...)
 
 **You see:** Claude tries to run `jq`, `git`, `python`, `gh`, `openssh`, `tree`, etc. and the command fails with `command not found`. Tool calls fail repeatedly with the same kind of error.
@@ -534,7 +567,7 @@ A script that claude's Bash tool runs **directly** and whose first line is `#!/u
 
 **Affected:** v2.9.1 through v2.9.5. Those installs don't set `env.LD_PRELOAD` in `~/.claude/settings.json`, because that preload broke claude's own bundled grep, rg, and ugrep. Android has no `/usr/bin/env`; Termux's `termux-exec` preload is what rewrites `/usr/bin/env` to Termux's own `env`, and claude's subprocesses don't carry that preload there.
 
-**Fixed in 3.0.0:** the launcher keeps Termux's execution support for tool commands without breaking search, so these scripts run directly again. Re-run `install.sh` to get it. The workaround below still helps on older launchers.
+**Fixed in 3.0.0:** the launcher keeps Termux's execution support for tool commands, so these scripts run directly again. Download and run `install.sh` again to get it. The workaround below still helps on older launchers.
 
 **Work around it:** run the interpreter explicitly instead of executing the file:
 
@@ -667,6 +700,8 @@ pkg upgrade proot proot-distro -y
    ```bash
    proot-distro login ubuntu -- bash --norc --noprofile
    ```
+
+**Login stops with `IS_IN_SYSENTER` and `signal 6`:** the current `proot` crashes on your phone, as it does on some other older ones. Use [Path A](install.md#path-a-native-termux) instead; you don't have to remove Ubuntu first. Files inside Ubuntu you want to keep? `PROOT_NO_SECCOMP=1 proot-distro login ubuntu` still gets you in. There, `cp -r yourfolder /data/data/com.termux/files/home/` copies a folder to your Termux home; then type `exit`.
 
 **The warning `can't sanitize binding "/proc/self/fd/1"`** appears during proot-distro login and is harmless. stdout works correctly despite this message.
 
@@ -813,7 +848,7 @@ spawn /data/data/com.termux/files/usr/lib/node_modules/@anthropic-ai/claude-code
 
 Search tools (Grep, Glob) and slash commands that depend on them crash immediately. Claude Code may fall back to slower methods or simply fail the operation.
 
-**Affected:** v2.x installs and the pinned 2.1.112 only. The native install (Path A, 2.9 and later) has search built into its binary, so it needs no `rg` file, env var or symlink.
+**Affected:** v2.x installs and the pinned 2.1.112 only. The native install (Path A, 2.9 and later) has search built into its binary, so it needs no `rg` file, env var or symlink. The exception is Android 8 and 10, where the installer adds Termux's `ripgrep` and a setting that uses it.
 
 **Recovery (v2.x / pinned 2.1.112):** Run `scripts/fix-ripgrep.sh`. It installs system ripgrep and symlinks it onto the exact vendored path Claude Code looks for, unlocking and relocking the folder it writes to as it goes:
 
@@ -849,4 +884,4 @@ Known issues filed against the Claude Code repository that affect Android/Termux
 
 ---
 
-*Last reviewed 2026-12-13 (docs only, no new phone tests). Device observations keep their original dates.*
+*Last reviewed 2026-12-20. Device observations keep their original dates.*

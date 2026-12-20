@@ -375,6 +375,12 @@ grep -Fq 'install-pinned.sh' "$restore" \
 grep -Fq 'npm install -g @anthropic-ai/claude-code@2.1.112' "$restore" \
   && no "restore.sh still suggests a bare npm install that would auto-update past the pin" \
   || ok "restore.sh does not suggest a bare npm install"
+grep -Fq 'run install.sh again' "$restore" \
+  && ok "restore.sh says to run install.sh again to stay on the current version" \
+  || no "restore.sh does not say its old settings need install.sh again"
+grep -Fq 'login are back' "$restore" \
+  && no "restore.sh promises the saved login still works" \
+  || ok "restore.sh does not promise the saved login still works"
 
 # --- 5. install-pinned.sh labels itself legacy and points to migrate.sh -----
 
@@ -391,6 +397,10 @@ notice="$(pinned_before_work | grep -E '^(warn|info) ')"
 printf '%s\n' "$notice" | grep -Fqi 'legacy' && printf '%s\n' "$notice" | grep -Fq 'install.sh' \
   && ok "install-pinned.sh prints a legacy notice naming install.sh before installing" \
   || no "install-pinned.sh prints no legacy notice naming install.sh before installing"
+OUT="$(env -u PREFIX "$BASH_BIN" "$PINNED_SH" 2>&1 < /dev/null)"; RC=$?
+[ "$RC" -ne 0 ] && grep -Fq 'Run this inside Termux' <<<"$OUT" \
+  && ok "install-pinned.sh outside Termux says to run it inside Termux" \
+  || no "install-pinned.sh outside Termux says to run it inside Termux (rc=$RC: $OUT)"
 
 # --- 6. install-pinned.sh questions take no default ----------------------------
 
@@ -425,6 +435,67 @@ else
   grep -q 'ANSWER=n$' <<<"$OUT" && grep -Fq 'Answer y or n.' <<<"$OUT" \
     && ok "install-pinned.sh: another answer asks again" || no "install-pinned.sh: another answer asks again"
 fi
+
+# A pinned install that stops early must not cost the user a working claude.
+pinned_npm_step() { awk '/^# --- Claude Code \(pinned\) ---/ { p=1 } /^# --- Grep tool/ { exit } p { print }' "$PINNED_SH"; }
+run_pinned_npm() {  # <npm behavior>: run the real npm step over a native claude command
+  local d="$WORK/pinned-npm-$1"
+  mkdir -p "$d/prefix/bin" "$d/fake"
+  printf '#!/bin/sh\necho native\n' > "$d/prefix/bin/claude"; chmod +x "$d/prefix/bin/claude"
+  cat > "$d/fake/npm" <<'NPM'
+#!/usr/bin/env bash
+# Like npm, refuse to replace a regular file it does not own.
+[ ! -e "$PREFIX/bin/claude" ] || [ -L "$PREFIX/bin/claude" ] || { echo EEXIST; exit 1; }
+case "$NPM_DOES" in
+  fails) exit 1 ;;
+  interrupted) kill -INT "$PPID"; kill -INT $$ ;;
+esac
+mkdir -p "$PREFIX/lib"
+case "$NPM_DOES" in
+  no-start) printf '#!/bin/sh\nexit 1\n' ;;
+  start-error) printf '#!/bin/sh\necho "2.1.112 (Claude Code)"; exit 42\n' ;;
+  other-version) printf '#!/bin/sh\necho "2.1.353 (Claude Code)"\n' ;;
+  *) printf '#!/bin/sh\necho "2.1.112 (Claude Code)"\n' ;;
+esac > "$PREFIX/lib/cli"
+chmod +x "$PREFIX/lib/cli"; ln -s ../lib/cli "$PREFIX/bin/claude"
+NPM
+  chmod +x "$d/fake/npm"
+  { printf '%s\n' 'set -euo pipefail' 'info(){ echo "[info] $1"; }' 'ok(){ echo "[ok] $1"; }' 'fail(){ echo "[fail] $1"; exit 1; }' \
+      'CC_PIN=2.1.112' 'CC_DIR="$PREFIX/lib/none"'
+    grep '^OLD_CLAUDE=' "$PINNED_SH"; pinned_npm_step; echo 'echo STEP_DONE'; } > "$d/run.sh"
+  OUT="$(PREFIX="$d/prefix" NPM_DOES="$1" PATH="$d/fake:$d/prefix/bin:$PATH" "$BASH_BIN" "$d/run.sh" 2>&1)"; RC=$?
+  NOW="$("$d/prefix/bin/claude" 2>/dev/null)"; LEFT="$(ls -A "$d/prefix/bin")"
+}
+for how in fails interrupted no-start start-error other-version; do
+  run_pinned_npm "$how"
+  [ "$RC" -ne 0 ] && [ "$NOW" = native ] && [ "$LEFT" = claude ] && grep -Fq 'your previous claude command is back' <<<"$OUT" \
+    && ok "install-pinned.sh: npm $how: the previous claude command is put back" \
+    || no "install-pinned.sh: npm $how: the previous claude command is put back (rc=$RC now=$NOW left=$LEFT)"
+done
+# A leftover copy may be from a killed run or may not be ours: stop before any change.
+for with in none native npm-link clean; do
+  d="$WORK/pinned-leftover-$with"; mkdir -p "$d/prefix/bin" "$d/fake"
+  [ "$with" = clean ] || echo saved > "$d/prefix/bin/claude.before-pinned"
+  case "$with" in native) echo native > "$d/prefix/bin/claude" ;; npm-link) ln -s ../lib/cli "$d/prefix/bin/claude" ;; esac
+  printf '#!/bin/sh\necho aarch64\n' > "$d/fake/uname"; chmod +x "$d/fake/uname"
+  { pinned_before_work; echo 'echo WORK_STARTED'; } > "$d/run.sh"
+  before="$(ls -l "$d/prefix/bin")"
+  OUT="$(env -u CLAUDECODE -u CLAUDE_CODE_EXECPATH HOME="$d" PREFIX="$d/prefix" PATH="$d/fake:$PATH" "$BASH_BIN" "$d/run.sh" 2>&1 < /dev/null)"; RC=$?
+  if [ "$with" = clean ]; then
+    [ "$RC" -eq 0 ] && grep -q '^WORK_STARTED$' <<<"$OUT" \
+      && ok "install-pinned.sh: no leftover claude.before-pinned: it goes on" \
+      || no "install-pinned.sh: no leftover claude.before-pinned: it goes on (rc=$RC)"
+  else
+    [ "$RC" -ne 0 ] && ! grep -q WORK_STARTED <<<"$OUT" && [ "$(ls -l "$d/prefix/bin")" = "$before" ] \
+      && grep -Fq 'mv $PREFIX/bin/claude.before-pinned $PREFIX/bin/claude' <<<"$OUT" \
+      && ok "install-pinned.sh: a leftover claude.before-pinned (claude: $with) stops it before any change" \
+      || no "install-pinned.sh: a leftover claude.before-pinned (claude: $with) stops it before any change (rc=$RC)"
+  fi
+done
+run_pinned_npm works
+[ "$RC" -eq 0 ] && [ "$NOW" = '2.1.112 (Claude Code)' ] && [ "$LEFT" = claude ] && ! grep -Fq 'is back' <<<"$OUT" \
+  && ok "install-pinned.sh: a finished install owns the claude command and leaves no copy" \
+  || no "install-pinned.sh: a finished install owns the claude command and leaves no copy (rc=$RC now=$NOW left=$LEFT)"
 
 # --- 7. A refresh checks once for a newer release after it publishes ---------
 

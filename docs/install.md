@@ -9,9 +9,9 @@ A guide to installing and maintaining Claude Code (Anthropic's AI coding assista
 
 - [Prerequisites](#prerequisites)
 - [Choose a path](#choose-your-path)
-- [Path A: native Termux](#path-a-native-termux)
-- [Path B: Ubuntu in Termux](#path-b-proot-distro-ubuntu)
-- [Path C: Android's Linux VM](#path-c-avf-linux-vm-experimental)
+- [Path A: native Termux](#path-a-native-termux) ([update](#updating-claude-code-path-a), [uninstall](#uninstalling-path-a))
+- [Path B: Ubuntu in Termux](#path-b-proot-distro-ubuntu) ([update](#update-path-b), [uninstall](#uninstall-path-b))
+- [Path C: Android's Linux VM](#path-c-avf-linux-vm-experimental) ([update](#update-path-c), [uninstall](#uninstall-path-c))
 - [Verify the installation](#verification)
 - [Extend your setup](#extend-your-setup)
 
@@ -119,7 +119,7 @@ Path A runs Anthropic's Linux ARM64 binary through Termux's `glibc-runner` compa
 ### Step 1: Run install.sh
 
 > [!IMPORTANT]
-> **Android 8 or 10?** Since 3.0.0, the native install below works on the Android 8 and 10 phones tested, the Galaxy S7 and Moto G7 Power. Other Android 8 and 10 phones, and Android 9, haven't been tested yet. **Already on the old pinned `2.1.112`?** Use the [migration steps](#upgrading-from-a-pinned-v2x-install) instead; they keep your chats, login and settings.
+> **Still on the old pinned `2.1.112`?** Run [`migrate.sh`](#upgrading-from-a-pinned-v2x-install) to update. Your chats, login and settings stay.
 
 <a id="android-8-9-and-10-pinned-fallback"></a>
 
@@ -128,7 +128,7 @@ Path A runs Anthropic's Linux ARM64 binary through Termux's `glibc-runner` compa
 
 Use this only if the native install fails its startup check on your phone, or if you want a fixed release that never updates.
 
-**Reinstalling over an existing setup? Back up your Claude settings first.** The current pinned installer can replace a `settings.json` it cannot parse. Keep a separate copy of `~/.claude/settings.json` before rerunning it.
+**Reinstalling over an existing setup? Back up your Claude settings first.** Keep a separate copy of `~/.claude/settings.json` before rerunning the pinned installer, which adds a setting to it that turns updates off.
 
 In ordinary **Termux**, run:
 
@@ -169,7 +169,8 @@ It normally continues without further input. If the native startup check fails, 
 - Updates Termux packages, installs `curl`, `jq`, `which` and Termux's execution support, and enables the glibc package repository. A small compiled helper is included in the installer; no phone compiler is needed.
 - Installs `glibc-runner` and `patchelf-glibc`, then downloads the current Linux ARM64 Claude binary. A recent binary is a few hundred megabytes; sizes change.
 - Checks its SHA-256 against Anthropic's manifest, then patches its ELF interpreter to use glibc-runner. Both download and manifest come from Anthropic, so this checks transfer integrity rather than independently authenticating a compromised upstream.
-- Backs up `~/.claude/settings.json`, creates the launcher at `$PREFIX/bin/claude`, and merges `autoUpdates: false` and Termux's execution support into Claude settings, so portable scripts and Claude's built-in search both work. The wrapper handles updates; other settings are retained.
+- Backs up `~/.claude/settings.json`, creates the launcher at `$PREFIX/bin/claude`, and merges `autoUpdates: false`, Termux's execution support and this repo's search helper into Claude settings, so portable scripts and Claude's built-in search both work. The wrapper handles updates; other settings are retained.
+- On phones that block Claude's built-in ripgrep (Android 8 and 10 in testing), installs Termux's `ripgrep` and sets `USE_BUILTIN_RIPGREP=0` in Claude settings.
 
 Version discovery uses the npm registry; binaries and manifests come from `https://downloads.claude.ai/claude-code-releases/`. **The native route does not require Node.js.** The pinned route above does.
 
@@ -237,7 +238,7 @@ It does not delete binaries, settings, credentials, or conversations. Cached ver
 
 ### Updating Claude Code (Path A)
 
-Automatic. The wrapper checks for new versions on launch (once per 24 hours, or immediately with `--update-now`). You don't run anything to update.
+Automatic. The wrapper checks for new versions on launch (once per 24 hours, or immediately with `--update-now`). You don't run anything to update. Fixes to this repo's launcher don't arrive this way; download and run `install.sh` again to get them.
 
 Re-running `install.sh` over this repo's native Path A launcher refreshes the launcher, then checks once for a newer release. If that check fails, the refresh still finishes with the version you had.
 
@@ -259,9 +260,9 @@ What it does:
 - Backs up `~/.claude`, `~/.claude.json`, and `~/.bashrc` to a timestamped folder before changing anything, and writes a `restore.sh` that restores those backed-up user-data files. It does not reinstall the old executable; use the [pinned installer](#android-8-9-and-10-pinned-fallback) if you need to return to `2.1.112`.
 - Asks the same two questions as `install.sh`, then asks before it changes anything.
 - Downloads, checksum-verifies, patches, and launch-tests the latest claude binary, then drops in the auto-updating wrapper and removes the old pinned install. If the launch test fails or can't finish, migration stops and the old install stays. Keep the backup until you have checked the new setup.
-- Backs up and merges `~/.claude/settings.json` in place. Existing hooks, permissions, and other settings remain, with two deliberate changes: `autoUpdates` becomes `false` and `env.LD_PRELOAD` is set to Termux's execution support. If the settings file is a symlink, migration changes its target in place.
+- Backs up and merges `~/.claude/settings.json` in place. Existing hooks, permissions, and other settings remain, with two deliberate changes: `autoUpdates` becomes `false` and `env.LD_PRELOAD` is set to Termux's execution support plus this repo's search helper. On phones that block Claude's built-in ripgrep (Android 8 and 10 in testing), it also sets `USE_BUILTIN_RIPGREP` to `0`. If the settings file is a symlink, migration changes its target in place.
 
-**Before restoring a migration backup:** `restore.sh` replaces the current `~/.claude` directory and overwrites the backed-up `.claude.json` and `.bashrc`. Save any work or configuration created since migration first. Restore does not undo package upgrades or executable changes. Backups retain symlinks, not external targets, so changes to a linked settings file outside the backup are not rolled back.
+**Before restoring a migration backup:** `restore.sh` replaces the current `~/.claude` directory and overwrites the backed-up `.claude.json` and `.bashrc`. Save any work or configuration created since migration first. Restore does not undo package upgrades or executable changes. Backups retain symlinks, not external targets, so changes to a linked settings file outside the backup are not rolled back. Afterwards, run `install.sh` again, because Claude's search needs the settings it adds. You may also need to sign in again.
 
 Migration retains your chats, sessions, login, custom agents, hooks, skills, and `CLAUDE.md`. Running `install.sh` on a pinned install detects it and points you here rather than replacing it.
 
@@ -269,7 +270,17 @@ Migration retains your chats, sessions, login, custom agents, hooks, skills, and
 
 Remove the Path A launcher and downloaded versions while retaining your Claude settings, credentials, and local session history in `~/.claude`:
 
-Close Claude sessions, then run in **ordinary Termux**:
+Close Claude sessions, then run in **ordinary Termux**. First take out these two settings the installer added. If they stay after the files are gone, every command fails if you use Claude Code here again:
+
+```bash
+jq 'del(.env.LD_PRELOAD, .env.USE_BUILTIN_RIPGREP)' ~/.claude/settings.json > ~/.claude/settings.json.clean &&
+  cp ~/.claude/settings.json.clean ~/.claude/settings.json &&
+  rm ~/.claude/settings.json.clean
+```
+
+It prints nothing when it works. `No such file or directory` means there was nothing to take out. If it says `jq` isn't found, run `pkg install jq` and try again. On any other error your settings were not changed; fix it and run the command again before you go on. If you had added your own value to `LD_PRELOAD`, it goes too.
+
+Then remove the files:
 
 ```bash
 rm -f "$PREFIX/bin/claude"
@@ -278,13 +289,13 @@ rm -rf ~/.local/share/claude
 rm -rf "$PREFIX"/libexec/claude-code-android "$PREFIX"/libexec/claude-code-android.*
 ```
 
-**Optional support-package removal:** only if no other tools need these packages:
+**Optional support-package removal:** only if no other tools need these packages. Not sure? Skip it. Termux warns that `glibc-runner` is essential; that is expected. Before you answer, check the list under `The following packages will be REMOVED`: it should name only these three. If it names others, answer `n`:
 
 ```bash
-pkg uninstall -y glibc-runner patchelf-glibc glibc-repo
+apt-get remove --allow-remove-essential glibc-runner patchelf-glibc glibc-repo
 ```
 
-The installer also added a PATH entry to `~/.bashrc` and set `autoUpdates` and `env.LD_PRELOAD` in Claude settings. Those settings remain after executable removal; review them if you are replacing the setup.
+The installer also added a PATH entry to `~/.bashrc` and set `autoUpdates` in Claude settings. Those settings remain after executable removal. You can leave them; review them if you are replacing the setup.
 
 For a full data purge, back up anything you need and then remove `~/.claude` and `~/.claude.json` separately. That deletes settings, credentials, hooks, skills, agents, project state, and local session history; it is not required to uninstall the executable.
 
@@ -423,7 +434,7 @@ pkg install proot-distro -y
 proot-distro install ubuntu
 ```
 
-Downloads an Ubuntu image (Ubuntu 25.10 / Questing Quokka at the time I tested; proot-distro may pull a newer release in the future). Approximately 55MB.
+Downloads an Ubuntu image (Ubuntu 26.04 LTS at the time I tested; proot-distro may pull a newer release in the future). Approximately 55MB.
 
 **Enter Ubuntu:**
 
@@ -434,6 +445,8 @@ proot-distro login ubuntu
 Your prompt changes to `root@localhost`. Commands now run inside Ubuntu; this does not grant Android root access.
 
 > The warning `can't sanitize binding "/proc/self/fd/1"` appears during login. It is harmless; stdout works correctly.
+
+> **Login stops with `IS_IN_SYSENTER` and `signal 6`?** Use [Path A](#path-a-native-termux) on this phone. It is a [known problem](https://github.com/termux/proot-distro/issues/722) between the current `proot` (the tool that runs Ubuntu) and some older phones. Files in Ubuntu you want to keep? `PROOT_NO_SECCOMP=1 proot-distro login ubuntu` still gets you in. There, `cp -r yourfolder /data/data/com.termux/files/home/` copies a folder to your Termux home; then type `exit`. Claude Code wouldn't install in Ubuntu this way.
 
 **Update Ubuntu packages:**
 
@@ -540,14 +553,15 @@ Check that your backup is readable and stored somewhere you can recover it. Then
 
 | Component | Version |
 |-----------|---------|
-| proot-distro | 4.38.0 |
-| Guest OS | Ubuntu 25.10 (Questing Quokka) |
-| Claude Code | Exact release not captured in this setup snapshot |
-| Kernel | 6.12.30 (Android 16) |
+| proot-distro | 5.11.0 |
+| proot | 5.1.107.105 |
+| Guest OS | Ubuntu 26.04.1 LTS |
+| Claude Code | 2.1.353 |
+| Phone | Moto G7 Power (Android 10, kernel 4.9.206) |
 
 ---
 
-*Path B last verified: 2026-05-16*
+*Path B last verified: 2026-12-19, up to the sign-in page. Last full check with sign-in: 2026-05-16.*
 
 ---
 
@@ -680,4 +694,4 @@ Version 2.9.0 added the glibc-runner workaround for the Linux ARM64 binary, base
 
 ---
 
-Last reviewed 2026-12-13. Each device observation keeps the date it was made.
+Last reviewed 2026-12-20. Each device observation keeps the date it was made.

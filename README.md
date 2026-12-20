@@ -11,7 +11,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-8%2B-brightgreen.svg" alt="Android 8+">
-  <img src="https://img.shields.io/badge/Repo-3.0.0-blue.svg" alt="Repository version 3.0.0">
+  <img src="https://img.shields.io/badge/Repo-3.1.0-blue.svg" alt="Repository version 3.1.0">
 </p>
 
 <p align="center">
@@ -40,7 +40,7 @@ claude
 Want to read the script before it runs? Open [`install.sh`](install.sh) here, or run `less install.sh` after the first command.
 
 > [!IMPORTANT]
-> **Android 8 or 10?** Since 3.0.0, the same two commands work on the Android 8 and 10 phones tested, the Galaxy S7 and Moto G7 Power. Other Android 8 and 10 phones, and Android 9, haven't been tested yet. **Already on the old pinned `2.1.112`?** Run [`migrate.sh`](docs/install.md#upgrading-from-a-pinned-v2x-install) instead; it keeps your chats, login and settings.
+> **Still on the old pinned `2.1.112`?** Run [`migrate.sh`](docs/install.md#upgrading-from-a-pinned-v2x-install) to update. Your chats, login and settings stay.
 
 > [!TIP]
 > **Need a hand?** Start with [troubleshooting and recovery](#troubleshooting-and-recovery), or the [FAQ](docs/faq.md) for common install questions.
@@ -103,7 +103,7 @@ The point: with the right, and fairly cheap, Android device, anybody can run com
 
 **Start here:**
 
-- **Install or update:** [full install guide](docs/install.md).
+- **Install, [update](docs/install.md#updating-claude-code-path-a) or [uninstall](docs/install.md#uninstalling-path-a):** [full install guide](docs/install.md).
 - **Need a hand?** [Troubleshooting and recovery](docs/troubleshooting.md) · [FAQ](docs/faq.md).
 - **Check a phone:** [device evidence and community reports](docs/device-compatibility.md).
 - **Go further:** [Build with Android](docs/add-ons/README.md#build-with-android).
@@ -113,7 +113,7 @@ The point: with the right, and fairly cheap, Android device, anybody can run com
 Compatibility comes from real phones, not Android version numbers.
 
 - Current Path A runs on the Pixel 10 Pro, Pixel 6, and Galaxy S26 Ultra.
-- Since 3.0.0 it also runs on the Moto G7 Power (Android 10) and Galaxy S7 (Android 8), which used to need the pinned fallback. Path B works on both.
+- Since 3.0.0 it also runs on the Moto G7 Power (Android 10) and Galaxy S7 (Android 8), which used to need the pinned fallback. Path B works on the Moto. On the S7 it doesn't install with the current `proot` ([details](docs/install.md#step-1-set-up-ubuntu)), so use Path A there.
 - Path C works on the Pixel 6 and Pixel 10 Pro (Android 17).
 
 Dates, saved results, and community reports: **[Device compatibility and evidence](docs/device-compatibility.md)**. Tested another phone? [Send a device report](https://github.com/ferrumclaudepilgrim/claude-code-android/issues/new?template=device_report.yml).
@@ -167,7 +167,7 @@ Built on and assisted by:
 
 - **Claude Code** by [Anthropic](https://www.anthropic.com): [anthropics/claude-code](https://github.com/anthropics/claude-code)
 - **Termux** and its [glibc-packages](https://github.com/termux/glibc-packages), which provide the Android terminal and compatibility components used by Path A
-- **gtbuchanan's patched-binary approach**, first shared on [anthropics/claude-code#50270](https://github.com/anthropics/claude-code/issues/50270#issuecomment-4467292215) and extended here with verification, update, rollback, and recovery behavior. Since 3.0.0, Path A also uses his MIT-licensed execpath shim; [source and license](native/README.md).
+- **gtbuchanan's patched-binary approach**, first shared on [anthropics/claude-code#50270](https://github.com/anthropics/claude-code/issues/50270#issuecomment-4467292215) and extended here with verification, update, rollback, and recovery behavior. Path A also uses two of his MIT-licensed source files; [source and license](native/README.md).
 - **Google ARTEMIS**: [google/artemis](https://github.com/google/artemis), Google's open-source Android automation agent, now the controller in my lab experiments
 - **OpenAI Codex**: [openai/codex](https://github.com/openai/codex) (Don't judge me. You can't be model dependent!)
 
@@ -191,7 +191,7 @@ Found a bug, tested another phone, or improved a workaround?
 
 ## From the Maintainer
 
-Ferrum_Flux_Fenice again. This update is a mix of three things:
+Ferrum_Flux_Fenice again. Version 3 is a mix of three things:
 
 1. A focus on informed choices: the installer explains its plan, asks before installing extras, and needs a deliberate y or n.
 2. Current Claude Code running natively again on Android 8 and 10.

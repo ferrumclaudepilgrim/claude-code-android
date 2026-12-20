@@ -4,6 +4,32 @@
 
 (No unreleased changes yet.)
 
+## [3.1.0] - 2026-12-20
+
+**Claude can search your files again.** In release 3.0.0 it couldn't if you installed with this repo's script (Path A): its search tools failed, sometimes with `invalid ELF header`. To get the fix, [run the install commands again](README.md#quick-install). Your chats, login and settings stay. Not sure which release you have? Run them anyway; the installer checks first.
+
+Also new: `claude --cca-version` shows which release of this repo you have.
+
+### Added
+
+- `claude --cca-version` prints which release of this repo you have. Each installer also prints its own ([PR #16](https://github.com/ferrumclaudepilgrim/claude-code-android/pull/16)). Thanks to @ChaliceChore.
+- `tests/verify-claims.sh` now checks Claude's search, with no login needed.
+
+### Changed
+
+- Version `3.0.0` to `3.1.0`: one new command and the search fix. No existing command changes.
+- Uninstalling Path A has a new first step, which takes the installer's entries out of Claude's settings. Follow [the updated steps](docs/install.md#uninstalling-path-a).
+
+### Fixed
+
+- Claude's search: the Grep and Glob tools, and `grep` and `find` in its Bash tool. The fix uses two of gtbuchanan's source files ([how it works](native/README.md)). @ChaliceChore also reported the failure, on a Pixel 8a, in [PR #16](https://github.com/ferrumclaudepilgrim/claude-code-android/pull/16).
+- Search on Android 8 and 10, which block Claude's built-in search program. The installer tests for this and adds Termux's `ripgrep` where it is needed.
+- If an install fails or you stop it with Ctrl+C, your Claude settings go back to how they were.
+- If `install-pinned.sh` fails or you stop it, you get your previous `claude` command back. Before, a failed download left you without one. If Android kills it partway, run it again and it shows the command that puts yours back.
+- The uninstall guide's optional package removal works. Termux refused the old command.
+- After you undo a migration, `restore.sh` tells you to run `install.sh` again so search works, and that you may need to sign in.
+- `install-pinned.sh` run outside Termux says to run it inside Termux, instead of stopping with `PREFIX: unbound variable`.
+
 ## [3.0.0] - 2026-12-13
 
 Current Claude Code runs natively on Android 8 and 10 again (tested on the Galaxy S7 and Moto G7 Power), so those phones no longer need the pinned `2.1.112`. `migrate.sh` moves a pinned install over and keeps your chats, login and settings. The installer also explains what it will do and asks before it does it.

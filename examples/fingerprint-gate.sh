@@ -8,7 +8,8 @@ set -euo pipefail
 #   require_fingerprint || exit 2
 #
 # Requires: jq (pkg install jq) and termux-api (pkg install termux-api)
-# Also requires the Termux:API companion app installed from F-Droid.
+# Also requires the Termux:API companion app, from the same source as Termux
+# (F-Droid or GitHub).
 #
 # The write_sentinel function is optional. Use it to cache approval
 # for a time window so the user is not prompted on every operation.
@@ -16,7 +17,7 @@ set -euo pipefail
 require_fingerprint() {
   if ! command -v termux-fingerprint >/dev/null 2>&1; then
     echo "termux-fingerprint not found. Install: pkg install termux-api" >&2
-    echo "Also install the Termux:API companion app from F-Droid." >&2
+    echo "Also install the Termux:API companion app from the same source as Termux (F-Droid or GitHub)." >&2
     return 1
   fi
 

@@ -11,7 +11,8 @@
 #     (ENOENT = no such file or directory)
 #
 # The native Path A install (2.9 and later) is not affected: search is
-# built into its binary, so it needs no rg file, symlink or env var.
+# built into its binary, so it needs no rg file, symlink or env var. On
+# Android 8 and 10 the installer adds Termux's ripgrep itself.
 #
 # The fix: install `ripgrep` via pkg and symlink the system binary onto the
 # exact vendored path Claude Code looks for. That is what THIS script does.

@@ -13,13 +13,24 @@ EXPECTED=()
 ACTUAL=()
 VERDICTS=()
 SURVIVORS=0
+SKIPPED=0
+
+# True only on Termux/Android. Termux's bionic execv() goes through the
+# launcher's own LD_PRELOAD interposers, so a mutation that removes the
+# restart those interposers rely on can make the launcher loop there.
+# glibc's execv() calls its internal __execve() directly, which interposers
+# never see, so that loop cannot happen on desktop/CI Linux and a mutation
+# built on it is not checkable off Termux.
+is_termux_host() {
+  [ "$(uname -o 2>/dev/null)" = "Android" ]
+}
 
 fresh_copy() {
   local dst="$1"
   mkdir -p "$dst/scripts" "$dst/native" "$dst/tests"
   cp "$REPO_ROOT/install.sh" "$REPO_ROOT/migrate.sh" "$REPO_ROOT/install-pinned.sh" "$dst/"
   cp "$REPO_ROOT/scripts/check-sync.sh" "$REPO_ROOT/scripts/build-native-runtime.sh" "$dst/scripts/"
-  cp "$REPO_ROOT/native/launcher.c" "$REPO_ROOT/native/execpath-shim.c" "$REPO_ROOT/native/LICENSE" "$REPO_ROOT/native/runtime-functions.sh" "$dst/native/"
+  cp "$REPO_ROOT/native/launcher.c" "$REPO_ROOT/native/execpath-shim.c" "$REPO_ROOT/native/launcher-shim.c" "$REPO_ROOT/native/LICENSE" "$REPO_ROOT/native/runtime-functions.sh" "$dst/native/"
   cp "$REPO_ROOT/tests/native-runtime-tests.sh" "$dst/tests/"
 }
 
@@ -79,6 +90,31 @@ lose_execpath_preload() {
     /setenv\("LD_PRELOAD",EXEC_SHIM,1\)/ {
       sub(/setenv\("LD_PRELOAD",EXEC_SHIM,1\)/, "setenv(\"LD_PRELOAD\",\"\",1)")
     }
+    { print }
+  '
+}
+
+# Drops the one-time restart, so a redirected start loops. The
+# launcher still compiles; only the behavior changes.
+lose_launcher_restart() {
+  rewrite_awk "$1/native/launcher.c" '
+    /==0\) removed=1;$/ { sub(/removed=1;$/, "removed=0;") }
+    { print }
+  '
+}
+
+# Puts settings back to Termux's preload alone, without the shell redirect.
+settings_without_redirect() {
+  rewrite_awk "$1/native/runtime-functions.sh" '
+    /preload="\$NATIVE_REDIRECT:\$TERMUX_EXEC"/ { sub(/preload="\$NATIVE_REDIRECT:\$TERMUX_EXEC"/, "preload=\"$TERMUX_EXEC\"") }
+    { print }
+  '
+}
+
+# Reads Android stopping the search ("Bad system call") as inconclusive.
+search_stop_ignored() {
+  rewrite_awk "$1/native/runtime-functions.sh" '
+    /\[ "\$rc" -eq 159 \] && return 1/ { sub(/return 1/, "return 2") }
     { print }
   '
 }
@@ -338,7 +374,13 @@ run_mutation() {
   else
     "$checker" "$case_dir" > "$output" 2>&1
     rc=$?
-    if [ "$rc" -ne 0 ]; then
+    # The native suite exits 2 when it cannot build or set up, so a mutation
+    # that does not compile never reached the behavior it was meant to break.
+    if [ "$checker" = run_native_check ] && [ "$rc" -eq 2 ]; then
+      actual="did not build (rc=2)"
+      verdict="ERROR"
+      SURVIVORS=$((SURVIVORS + 1))
+    elif [ "$rc" -ne 0 ]; then
       actual="failed (rc=$rc)"
       verdict="KILLED"
     else
@@ -354,6 +396,25 @@ run_mutation() {
   VERDICTS[index]="$verdict"
 }
 
+# Like run_mutation, but for a mutation whose effect (see is_termux_host
+# above) can only be observed on Termux/Android. Off Termux it records a
+# SKIPPED row instead of attempting the mutation, and that row never counts
+# toward SURVIVORS: a check that cannot run here is not a failure here.
+run_mutation_termux_only() {
+  local name="$1" file="$2" expected="$3"
+  local index
+  if is_termux_host; then
+    run_mutation "$@"
+    return
+  fi
+  index="${#NAMES[@]}"
+  NAMES[index]="$name [$file]"
+  EXPECTED[index]="$expected"
+  ACTUAL[index]="not checkable off Termux"
+  VERDICTS[index]="SKIPPED (Termux only)"
+  SKIPPED=$((SKIPPED + 1))
+}
+
 run_mutation "launcher adds a runtime preload" "install.sh" "wrapper fails" launcher_adds_preload run_wrapper_check
 run_mutation "launcher writes a DNS helper" "install.sh" "wrapper fails" launcher_writes_helper run_wrapper_check
 run_mutation "update lock removed" "install.sh" "wrapper fails" remove_update_lock run_wrapper_check
@@ -361,6 +422,9 @@ run_mutation "per-process staging path shared" "install.sh" "wrapper fails" shar
 run_mutation "prune version-name guard removed" "native/launcher.c" "native behavior fails" remove_prune_guard run_native_check
 run_mutation "embedded argv0 lost" "native/launcher.c" "native behavior fails" lose_embedded_argv0 run_native_check
 run_mutation "execpath preload omitted" "native/launcher.c" "native behavior fails" lose_execpath_preload run_native_check
+run_mutation_termux_only "launcher restart removed" "native/launcher.c" "native behavior fails" lose_launcher_restart run_native_check
+run_mutation "shell redirect left out of settings" "native/runtime-functions.sh" "native behavior fails" settings_without_redirect run_native_check
+run_mutation "search stop read as inconclusive" "native/runtime-functions.sh" "native behavior fails" search_stop_ignored run_native_check
 run_mutation "installer probe guard made bare" "install.sh+migrate.sh" "installer fails" probe_guard_to_bare run_installer_check
 run_mutation "timed-out probe classified as crash" "install.sh" "installer fails" timeout_as_crash run_installer_check
 run_mutation "stale staging sweep removed" "install.sh" "wrapper fails" remove_stale_sweep run_wrapper_check
@@ -414,8 +478,13 @@ run_exit_semantics_check() {
 }
 
 verify_failure_exits_one() {
-  local dir="$1"
+  local dir="$1" real_uname
   mkdir -p "$dir/repo/tests"
+  # A 32-bit ARM phone fails the architecture claim on any host, so this
+  # check means the same on an x86 runner, an ARM64 runner and a phone.
+  real_uname="$(command -v uname)"
+  printf '#!/usr/bin/env sh\n[ "$1" = -m ] && { echo armv7l; exit 0; }\nexec %s "$@"\n' "$real_uname" > "$dir/bin/uname"
+  chmod +x "$dir/bin/uname"
   cp "$REPO_ROOT/tests/verify-claims.sh" "$dir/repo/tests/"
   PATH="$dir/bin:$PATH" HOME="$dir/home" PREFIX="$dir/prefix" \
     "$BASH_BIN" "$dir/repo/tests/verify-claims.sh"
@@ -441,8 +510,16 @@ done
 if [ "$SURVIVORS" -ne 0 ]; then
   printf '\n%d mutation(s) survived or were invalid:\n' "$SURVIVORS" >&2
   for i in "${!NAMES[@]}"; do
-    [ "${VERDICTS[i]}" = "KILLED" ] || printf ' - %s: %s\n' "${NAMES[i]}" "${VERDICTS[i]}" >&2
+    case "${VERDICTS[i]}" in
+      KILLED|"SKIPPED"*) ;;
+      *) printf ' - %s: %s\n' "${NAMES[i]}" "${VERDICTS[i]}" >&2 ;;
+    esac
   done
   exit 1
 fi
-printf '\nAll %d mutations killed.\n' "${#NAMES[@]}"
+if [ "$SKIPPED" -ne 0 ]; then
+  printf '\nAll %d mutations killed (%d skipped: not checkable off Termux).\n' \
+    "$(( ${#NAMES[@]} - SKIPPED ))" "$SKIPPED"
+else
+  printf '\nAll %d mutations killed.\n' "${#NAMES[@]}"
+fi

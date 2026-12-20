@@ -472,6 +472,17 @@ EOF
     [ $RC -eq 1 ] && grep -q 'could not put settings.json back' <<<"$OUT" && grep -q 'settings\.json\.bak-' <<<"$OUT" && ! grep -q 'settings.json put back' <<<"$OUT" \
       && ok "$name: a failed settings restore says so and names the backup" \
       || no "$name: a failed settings restore says so and names the backup"
+    # Settings from this run name the new helper's shell redirect, and Android
+    # will not start a program whose preload is missing: while they can't be put
+    # back, the new helper stays.
+    ! grep -q ROLLED_BACK <<<"$OUT" && grep -q 'kept the new native components' <<<"$OUT" \
+      && ok "$name: a failed settings restore keeps the helper the settings name" \
+      || no "$name: a failed settings restore keeps the helper the settings name"
+    rm -rf "$xdir"; mkdir -p "$xdir"; printf '{"before":1}\n' > "$xdir/settings.json"
+    OUT="$( { cat "$h"; printf '%s\n' "cc_rollback_native_runtime(){ echo \"ROLLED_BACK settings=\$(cat '$xdir/settings.json')\"; }" "SF='$xdir/settings.json'" "cc_backup_settings '$xdir/settings.json' >/dev/null" "printf '{\"merged\":1}\\n' > '$xdir/settings.json'" "trap 'cc_undo_uncommitted' EXIT" 'fail "a later step failed"'; } | "$BASH_BIN" /dev/stdin 2>&1 )"; RC=$?
+    [ $RC -eq 1 ] && grep -Fq 'ROLLED_BACK settings={"before":1}' <<<"$OUT" \
+      && ok "$name: settings.json goes back before the helper link" \
+      || no "$name: settings.json goes back before the helper link"
     # The final check stops the run itself when it cannot copy the version records.
     rm -rf "$xdir"; mkdir -p "$xdir"; printf '{"before":1}\n' > "$xdir/settings.json"
     undo_case "$xdir/settings.json" ':' "VERSIONS_DIR='$xdir/no-such-folder'; WRAPPER=/bin/true; cc_final_check"
@@ -602,6 +613,48 @@ EOF
   [ -z "$bare_apt" ] && ok "$name: every package install keeps package config files" \
     || no "$name: every package install keeps package config files: $bare_apt"
 done
+
+# --- The search check picks a version to test --------------------------------
+# A refresh tests the version that last passed its startup check. Launchers
+# from 2.9.0 and 2.9.1 kept no such record, so there it tests the newest saved
+# version; with none saved, the install still goes on.
+pick="$(awk '/^CC_SEARCH_PAYLOAD=/ { p=1 } p { print } p && /^cc_choose_search / { exit }' "$INSTALL_SH")"
+for c in recorded:2.1.100 unrecorded:2.1.101 empty:; do
+  vdir="$(mktemp -d)"
+  if [ "${c%%:*}" != empty ]; then
+    for v in 2.1.99 2.1.100 2.1.101 2.1.102.backup1; do printf x > "$vdir/$v"; chmod +x "$vdir/$v"; done
+  fi
+  [ "${c%%:*}" != recorded ] || printf '2.1.99\tx\n2.1.100\tx\n' > "$vdir/.verified"
+  OUT="$( { printf '%s\n' 'set -euo pipefail' "VERSIONS_DIR='$vdir'" 'BINARY="(existing install retained)"' \
+    'cc_choose_search(){ echo "CHECKED ${1##*/}"; }' "$pick" 'echo CONTINUED'; } | "$BASH_BIN" /dev/stdin 2>&1 )" || true
+  [ "$OUT" = "CHECKED ${c#*:}"$'\n'CONTINUED ] \
+    && ok "install.sh: search check, ${c%%:*} versions: tests '${c#*:}'" || no "install.sh: search check, ${c%%:*} versions: tests '${c#*:}' (got: $OUT)"
+  rm -rf "$vdir"
+done
+
+# --- Which ripgrep Claude searches with ----------------------------------------
+# Where Android stops Claude's built-in search, the installer turns on Termux's
+# ripgrep, adding the package if it is missing. Anything else leaves it off.
+choose_fn="$(awk '/^cc_choose_search\(\) \{$/ { p=1 } p { print } p && /^}$/ { exit }' "$INSTALL_SH")"
+choose_case(){ # CHECK_RC HAVE_RG APT_RC NO_PACKAGES -> output in $OUT
+  OUT="$( { printf '%s\n' 'set -euo pipefail' 'info(){ echo "$1"; }' 'ok(){ echo "$1"; }' 'warn(){ echo "$1"; }' \
+      "cc_ripgrep_check(){ return $1; }" "command(){ [ $2 = 1 ]; }" "apt-get(){ echo APT >&2; return $3; }" \
+      "CC_USE_INSTALLED_PREREQUISITES=$4" "$choose_fn" 'cc_choose_search /payload' 'echo "SYSTEM_RG=$CC_SYSTEM_RIPGREP"'; } \
+    | "$BASH_BIN" /dev/stdin 2>&1 )" || true
+}
+while IFS='|' read -r what args rg apt says; do
+  # shellcheck disable=SC2086  # four separate arguments
+  choose_case $args
+  [ "${OUT##*$'\n'}" = "SYSTEM_RG=$rg" ] && [ "$(grep -c '^APT$' <<<"$OUT")" = "$apt" ] && grep -Fq -- "$says" <<<"$OUT" \
+    && ok "install.sh: ripgrep choice: $what" || no "install.sh: ripgrep choice: $what (got: $OUT)"
+done <<'EOF'
+built-in search works|0 0 0 0|0|0|SYSTEM_RG=0
+the check can't tell|2 0 0 0|0|0|could not check whether
+blocked, ripgrep already there|1 1 0 0|1|0|search with Termux's ripgrep
+blocked, ripgrep added|1 0 0 0|1|1|search with Termux's ripgrep
+blocked, ripgrep can't be added|1 0 1 0|0|1|ripgrep could not be installed
+blocked, no ripgrep, package installs off|1 0 0 1|0|0|ripgrep is not installed
+EOF
 
 printf 'RESULT: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
