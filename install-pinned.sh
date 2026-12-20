@@ -20,10 +20,11 @@
 set -euo pipefail
 
 # claude-code-android release; must match VERSION (checked by scripts/check-metadata.sh).
-CCA_VERSION="3.0.0"
+CCA_VERSION="3.1.0"
 
 CC_PIN="2.1.112"
-CC_DIR="$PREFIX/lib/node_modules/@anthropic-ai/claude-code"
+CC_DIR="${PREFIX:-}/lib/node_modules/@anthropic-ai/claude-code"
+OLD_CLAUDE="${PREFIX:-}/bin/claude.before-pinned"   # your claude command during the npm step
 
 info(){ printf '\033[0;36m[info]\033[0m  %s\n' "$1"; }
 ok(){   printf '\033[0;32m[ok]\033[0m    %s\n' "$1"; }
@@ -49,6 +50,12 @@ ask_yn(){
 # --- Preflight ---
 [ -z "${PREFIX:-}" ] && fail "Run this inside Termux, not adb shell. Install Termux from F-Droid."
 [ "$(uname -m)" = "aarch64" ] || fail "aarch64 only. uname -m reports: $(uname -m)"
+
+# A leftover copy means an earlier run was killed, or the file is not ours.
+if [ -e "$OLD_CLAUDE" ] || [ -L "$OLD_CLAUDE" ]; then
+  fail "Found $OLD_CLAUDE. If an earlier run of this script was killed, that is your previous claude command. To put it back, run: mv \$PREFIX/bin/claude.before-pinned \$PREFIX/bin/claude
+If it is something else, move or delete it. Then run this script again."
+fi
 
 # Android's low-memory killer can SIGKILL the process tree during a heavy install
 # if this runs inside a claude session under memory pressure. A plain shell is safer.
@@ -95,16 +102,25 @@ export TMPDIR="$PREFIX/tmp"   # npm needs a writable temp dir
 [ -d "$CC_DIR" ] && chmod -R u+w "$CC_DIR" 2>/dev/null || true
 # npm install -g creates $PREFIX/bin/claude. A non-npm regular file there (an
 # install.sh native wrapper) makes npm abort with EEXIST, which leaves a crashing
-# native install in place. Clear it first so the pinned package can own the
-# command. A symlink (npm's own, on a re-run) is left for npm to replace.
-if [ -e "$PREFIX/bin/claude" ] && [ ! -L "$PREFIX/bin/claude" ]; then
-  rm -f "$PREFIX/bin/claude"
-  info "cleared the existing native claude command so the pinned package can own it"
+# native install in place. Set it aside so the pinned package can own the
+# command, and put it back if this step stops before the pinned one starts. A
+# symlink (npm's own, on a re-run) is left for npm to replace.
+cc_put_claude_back(){
+  [ -f "$OLD_CLAUDE" ] || return 0
+  mv -Tf "$OLD_CLAUDE" "$PREFIX/bin/claude" && info "the pinned install did not finish; your previous claude command is back"
+}
+if [ -f "$PREFIX/bin/claude" ] && [ ! -L "$PREFIX/bin/claude" ]; then
+  trap cc_put_claude_back EXIT
+  mv -T "$PREFIX/bin/claude" "$OLD_CLAUDE"
+  info "set the existing native claude command aside so the pinned package can own it"
 fi
 info "installing Claude Code $CC_PIN (the last upstream version with a JS entry point)"
 DISABLE_AUTOUPDATER=1 npm install -g "@anthropic-ai/claude-code@${CC_PIN}" || fail "npm install failed."
-CLAUDE_VER="$(claude --version 2>/dev/null | head -1 || true)"
-{ [ -n "$CLAUDE_VER" ] && [[ "$CLAUDE_VER" != *"not installed"* ]]; } || fail "claude did not launch after install. 'claude --version' returned: $CLAUDE_VER"
+claude_rc=0
+CLAUDE_VER="$("$PREFIX/bin/claude" --version 2>/dev/null)" || claude_rc=$?
+{ [ "$claude_rc" -eq 0 ] && [ "${CLAUDE_VER%% *}" = "$CC_PIN" ]; } || fail "Claude Code $CC_PIN did not start after install. 'claude --version' returned: ${CLAUDE_VER:-nothing} (exit code $claude_rc)"
+trap - EXIT
+rm -f "$OLD_CLAUDE"
 ok "Claude Code installed: $CLAUDE_VER"
 
 # --- Grep tool: system ripgrep symlinked onto the vendored path ---

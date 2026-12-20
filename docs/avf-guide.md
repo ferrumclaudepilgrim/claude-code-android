@@ -268,7 +268,6 @@ adb connect <phone-wifi-ip>:<connection-port>
 - App management (dumpsys, am, pm)
 - Device settings (get/set system properties)
 - Input injection (tap, swipe, text)
-- The screen-off stability commands described in the Setup section
 - Queries or actions involving sensors, location, camera, and screenshots through Android system interfaces (see next section). Availability and returned data depend on Android version, permissions, device state, and OEM policy.
 
 See [add-ons/adb-wireless.md](add-ons/adb-wireless.md) for the general ADB pairing procedure and its limits; the difference inside AVF is using the phone's Wi-Fi IP instead of loopback, as above.
@@ -445,7 +444,7 @@ Times and sizes are estimates. Use the [installation guide](install.md#choose-yo
 | **Install method** | Patched linux-arm64 binary via glibc-runner; auto-updating wrapper | Official Anthropic installer | Official Anthropic installer |
 | **Kernel** | Host Android Linux kernel; glibc compatibility layer | Host Android Linux kernel; proot translates selected system calls | Separate Linux guest kernel |
 | **`/tmp` workaround** | Not needed | Not needed | Not needed |
-| **Ripgrep** | Not needed (search is built into the native binary) | Not needed | Not needed |
+| **Ripgrep** | Not needed (search is built into the native binary), except on Android 8 and 10, where the installer adds it | Not needed | Not needed |
 | **`process.platform`** | `"linux"` (the patched binary is the linux-arm64 build) | `"linux"` | `"linux"` |
 | **RAM** | Shares device RAM | Shares device RAM | Configurable in Terminal app Settings > Advanced > Memory size. Defaulted to 1 GB on my Pixel 6; slider scales with device RAM. |
 | **Termux API access** | Optional companion app and permissions | Optional host integration; permissions still required | No direct Termux:API; the separate ADB bridge has device-specific capabilities |

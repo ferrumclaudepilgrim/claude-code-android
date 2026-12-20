@@ -2,6 +2,8 @@
 # Exercise the real native handoff and interposer with host-compiled fixtures.
 # This checks routing, argument/status preservation and retention coordination.
 # It does not simulate Android's loader, seccomp or portable shebang behavior.
+# The execution shim contains ARM64 code, so this runs on an ARM64 Linux host
+# (an ARM64 runner, or Termux on a phone).
 set -u
 
 REPO_ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)"
@@ -38,7 +40,7 @@ payload="$state/2.1.319"
 build="$ROOT/build"
 mkdir -p "$test_prefix/tmp" "$test_prefix/lib" "$state"
 CC="$CC" bash "$REPO_ROOT/scripts/build-native-runtime.sh" \
-  --out "$build" --prefix "$test_prefix" > "$ROOT/build.log" 2>&1 || {
+  --out "$build" --prefix "$test_prefix" --versions-dir "$state" > "$ROOT/build.log" 2>&1 || {
     cat "$ROOT/build.log" >&2
     exit 2
   }
@@ -58,6 +60,12 @@ initial_generation="$(readlink "$runtime")"
 [ -L "$runtime" ] && cc_native_ready \
   && ok 'delivery publishes exact helper/shim identities through managed link' \
   || no 'delivery did not publish a verified runtime'
+[ "$NATIVE_REDIRECT" = "$runtime/launcher-redirect.so" ] && [ -f "$NATIVE_REDIRECT" ] \
+  && ok 'delivery includes the shell redirect library' || no 'shell redirect library missing'
+mv "$NATIVE_REDIRECT" "$ROOT/redirect.saved"
+cc_native_ready && no 'a missing shell redirect library still counts as ready' \
+  || ok 'a missing shell redirect library is not ready'
+mv "$ROOT/redirect.saved" "$NATIVE_REDIRECT"
 expect_rc 0 'component refresh is idempotent' cc_install_native_runtime
 [ "$(readlink "$runtime")" = "$initial_generation" ] \
   && ok 'refresh retains identical verified generation' || no 'refresh changed identical generation'
@@ -77,10 +85,10 @@ CC_NATIVE_SHIM_SHA256="$shim_hash"
 # A second archive with a fixture-only license annotation changes generation
 # identity while retaining the same tested executable source and binary bytes.
 mkdir "$ROOT/second-package"
-cp "$build/launcher" "$build/execpath.so" "$build/LICENSE" "$build/manifest" "$ROOT/second-package/"
+cp "$build/launcher" "$build/execpath.so" "$build/launcher-redirect.so" "$build/LICENSE" "$build/manifest" "$ROOT/second-package/"
 printf '\nHost transaction fixture generation.\n' >> "$ROOT/second-package/LICENSE"
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - \
-  -C "$ROOT/second-package" launcher execpath.so LICENSE manifest | gzip -n > "$ROOT/second.tar.gz"
+  -C "$ROOT/second-package" launcher execpath.so launcher-redirect.so LICENSE manifest | gzip -n > "$ROOT/second.tar.gz"
 base64 "$ROOT/second.tar.gz" > "$ROOT/second.b64"
 CC_NATIVE_ARCHIVE_SHA256="$(sha256sum "$ROOT/second.tar.gz" | cut -d' ' -f1)"
 package_payload="$ROOT/second.b64"
@@ -147,16 +155,25 @@ rm -rf "$generation_dir".damaged.*
 
 settings="$ROOT/settings"
 mkdir "$settings"
+child_preload="$NATIVE_REDIRECT:$TERMUX_EXEC"
 expect_rc 0 'new settings receive child execution preload' cc_merge_settings "$settings/new.json"
-jq -e --arg preload "$TERMUX_EXEC" '.autoUpdates==false and .env.LD_PRELOAD==$preload' "$settings/new.json" >/dev/null \
-  && ok 'new settings enable required child preload only' || no 'new settings missing child preload'
+jq -e --arg preload "$child_preload" '.autoUpdates==false and .env.LD_PRELOAD==$preload and (.env | has("USE_BUILTIN_RIPGREP") | not)' "$settings/new.json" >/dev/null \
+  && ok 'new settings put the shell redirect ahead of Termux execution support' || no 'new settings have the wrong child preload'
+merge_system_rg(){ CC_SYSTEM_RIPGREP=1 cc_merge_settings "$1"; }
+printf '{"env":{"KEEP":"kept"}}\n' > "$settings/rg.json"
+expect_rc 0 'settings for a phone that stops built-in search' merge_system_rg "$settings/rg.json"
+jq -e --arg preload "$child_preload" '.env.USE_BUILTIN_RIPGREP=="0" and .env.KEEP=="kept" and .env.LD_PRELOAD==$preload' "$settings/rg.json" >/dev/null \
+  && ok 'that phone uses Termux ripgrep for search' || no 'Termux ripgrep setting missing'
+expect_rc 0 'a later merge without the need keeps the ripgrep setting' cc_merge_settings "$settings/rg.json"
+jq -e '.env.USE_BUILTIN_RIPGREP=="0"' "$settings/rg.json" >/dev/null \
+  && ok 'merge never removes the ripgrep setting' || no 'merge removed the ripgrep setting'
 printf '{"env":{"KEEP":"kept","LD_PRELOAD":"old"},"custom":true,"permissions":{"defaultMode":"default"}}\n' > "$settings/target.json"
 chmod 640 "$settings/target.json"
 ln -s target.json "$settings/link.json"
 expect_rc 0 'valid settings symlink is merged' cc_merge_settings "$settings/link.json"
 [ -L "$settings/link.json" ] && [ "$(readlink "$settings/link.json")" = target.json ] \
   && [ "$(stat -c %a "$settings/target.json")" = 640 ] \
-  && jq -e --arg preload "$TERMUX_EXEC" '.custom==true and .permissions.defaultMode=="default" and .env.KEEP=="kept" and .env.LD_PRELOAD==$preload and .autoUpdates==false' "$settings/target.json" >/dev/null \
+  && jq -e --arg preload "$child_preload" '.custom==true and .permissions.defaultMode=="default" and .env.KEEP=="kept" and .env.LD_PRELOAD==$preload and .autoUpdates==false' "$settings/target.json" >/dev/null \
   && ok 'merge preserves symlink, mode and unrelated settings' || no 'merge lost symlink, mode or unrelated settings'
 for invalid in '{broken' '{"env":null}' '{"env":[]}' '{"env":"bad"}' '[]' '{"a":1} {"b":2}' 'EMPTY'; do
   if [ "$invalid" = EMPTY ]; then : > "$settings/invalid.json"; else printf '%s\n' "$invalid" > "$settings/invalid.json"; fi
@@ -174,13 +191,27 @@ expect_rc 1 'broken settings link is rejected' cc_merge_settings "$settings/brok
 
 cat > "$ROOT/payload.c" <<'C'
 #define _GNU_SOURCE
-#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char **environ;
+/* Claude starts tools with posix_spawn. Termux's headers lack spawn.h, so on
+   a phone the fixture uses fork and execve, which the shim also covers. */
+#if __has_include(<spawn.h>)
+#include <spawn.h>
+static int start(pid_t *pid,const char *path,char **argv) {
+  return posix_spawn(pid,path,NULL,NULL,argv,environ);
+}
+#else
+static int start(pid_t *pid,const char *path,char **argv) {
+  *pid=fork();
+  if (*pid<0) return 1;
+  if (*pid==0) { execve(path,argv,environ); _exit(127); }
+  return 0;
+}
+#endif
 int main(int argc,char **argv) {
   if (argc==2 && strcmp(argv[1],"--return23")==0) return 23;
   if (argc==2 && strcmp(argv[1],"--hold")==0) {
@@ -192,7 +223,14 @@ int main(int argc,char **argv) {
   if (argc==2 && strcmp(argv[1],"--spawn")==0) {
     if (setenv("CLAUDE_CODE_EXECPATH","/unrouted-payload",1)!=0) return 91;
     pid_t pid; char *child[]={"fixture-child","--child",NULL};
-    int status=posix_spawn(&pid,getenv("CC_NATIVE_PAYLOAD"),NULL,NULL,child,environ);
+    int status=start(&pid,getenv("CC_NATIVE_PAYLOAD"),child);
+    if (status!=0 || waitpid(pid,&status,0)!=pid || !WIFEXITED(status)) return 92;
+    return WEXITSTATUS(status);
+  }
+  if (argc==2 && strcmp(argv[1],"--spawn-direct")==0) {
+    if (setenv("LD_PRELOAD",getenv("CCA_CHILD_PRELOAD"),1)!=0) return 91;
+    pid_t pid; char *child[]={"ugrep","a b","[x]*","",NULL};
+    int status=start(&pid,getenv("CC_NATIVE_PAYLOAD"),child);
     if (status!=0 || waitpid(pid,&status,0)!=pid || !WIFEXITED(status)) return 92;
     return WEXITSTATUS(status);
   }
@@ -228,7 +266,8 @@ cmp -s "$ROOT/expected.out" "$ROOT/result.out" \
   || no 'embedded arguments, payload or preload changed'
 [ ! -s "$ROOT/result.err" ] && ok 'handoff has no loader warnings' || no 'handoff emitted loader warnings'
 
-expect_rc 0 'actual interposer child re-entry' env CCA_ROUTE_CAPTURE="$ROOT/route" \
+# A redirect that loops would never finish; the time limit makes it a failure.
+expect_rc 0 'actual interposer child re-entry' timeout -s KILL 30 env CCA_ROUTE_CAPTURE="$ROOT/route" \
   CCA_CHILD_PRELOAD="$ROOT/child-preload.so" "$launcher" --spawn
 [ "$(cat "$ROOT/route" 2>/dev/null)" = "$launcher" ] \
   && ok 'spawned child receives compiled launcher route' || no 'spawned child kept raw payload route'
@@ -236,7 +275,44 @@ cmp -s "$ROOT/expected.out" "$ROOT/result.out" \
   && ok 'spawned tool re-entry preserves argv and replaces child preload' \
   || no 'spawned tool re-entry changed arguments or retained child preload'
 [ ! -s "$ROOT/result.err" ] && ok 'spawned tool has no loader warnings' || no 'spawned tool emitted loader warnings'
+expect_rc 0 'Claude starting its own binary by path' timeout -s KILL 30 env CCA_CHILD_PRELOAD="$ROOT/child-preload.so" \
+  "$launcher" --spawn-direct
+cmp -s "$ROOT/expected.out" "$ROOT/result.out" \
+  && ok 'a by-path start goes through the launcher with argv kept' \
+  || no 'a by-path start skipped the launcher or changed argv'
+expect_rc 0 'shell exec of the bare binary' timeout -s KILL 30 env LD_PRELOAD="$NATIVE_REDIRECT" \
+  bash -c 'exec -a ugrep "$1" "a b" "[x]*" ""' _ "$payload"
+cmp -s "$ROOT/expected.out" "$ROOT/result.out" \
+  && ok 'the shell redirect sends the bare binary through the launcher' \
+  || no 'the shell redirect did not reach the launcher'
+expect_rc 0 'shell exec of another program' env LD_PRELOAD="$NATIVE_REDIRECT" bash -c 'exec printf plain'
+[ "$(cat "$ROOT/result.out")" = plain ] && ok 'the shell redirect leaves other programs alone' \
+  || no 'the shell redirect changed another program'
 expect_rc 23 'payload exit status is preserved' "$launcher" --return23
+# A preload entry that only contains the runtime folder's path is not ours:
+# the restart must not loop on it (the time limit makes a loop a failure).
+mkdir -p "$ROOT/alias$runtime"; cp "$ROOT/child-preload.so" "$ROOT/alias$runtime/other.so"
+expect_rc 23 'an entry that only contains the runtime path is kept' timeout -s KILL 30 \
+  env LD_PRELOAD="$ROOT/alias$runtime/other.so" "$launcher" --return23
+
+# The installer's built-in-search check, against stand-in launchers. A script
+# cannot see its argv0, so the rg name is checked on the phone (verify-claims).
+rgfake="$ROOT/rgfake"; mkdir -p "$rgfake"
+for kind in killed works fails; do
+  { printf '#!%s\n' "$(command -v bash)"
+    printf 'printf "%%s\\n" "$0" "$@" "payload=$CC_NATIVE_PAYLOAD" > "%s/%s.args"\n' "$rgfake" "$kind"
+    case $kind in killed) echo 'kill -SYS $$' ;; works) echo 'exit 0' ;; fails) echo 'exit 2' ;; esac
+  } > "$rgfake/$kind"; chmod +x "$rgfake/$kind"
+done
+# Android's loader will not start a program whose preload is not a library.
+rg_check(){ NATIVE_LAUNCHER="$rgfake/$1" TERMUX_EXEC="$ROOT/child-preload.so" VERSIONS_DIR="$state" cc_ripgrep_check "$payload"; }
+expect_rc 1 'built-in search stopped by Android' rg_check killed
+expect_rc 0 'built-in search works' rg_check works
+expect_rc 2 'built-in search check inconclusive' rg_check fails
+grep -qx -- --no-follow-any "$rgfake/works.args" \
+  && grep -qx . "$rgfake/works.args" && grep -qx "payload=$payload" "$rgfake/works.args" \
+  && ok 'the check runs the payload with the option Claude uses' \
+  || no 'the check did not run the payload with --no-follow-any'
 
 expect_rc 70 'missing selected payload is rejected' env CC_NATIVE_PAYLOAD="$state/absent" "$launcher"
 grep -Fq 'selected payload unavailable' "$ROOT/result.err" \

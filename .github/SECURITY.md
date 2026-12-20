@@ -7,7 +7,7 @@ security attention. Older versions do not.
 
 | Version | Supported |
 |---------|-----------|
-| Latest release line (currently 3.0.x) | Yes |
+| Latest release line (currently 3.1.x) | Yes |
 | Anything older | No |
 
 "Current" tracks whatever the latest published release is, so it moves as

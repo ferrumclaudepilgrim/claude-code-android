@@ -63,13 +63,15 @@ If your change touches `install.sh`, `migrate.sh`, or the launcher they write, a
 bash scripts/check-sync.sh           # the two installers must stay identical
 bash scripts/check-metadata.sh       # the version matches across VERSION, README, changelog, device page, and installers
 bash scripts/check-native-runtime.sh # embedded components match their recorded hashes and package metadata
-bash tests/native-runtime-tests.sh   # native handoff, child routing, and live-payload retention
+bash tests/native-runtime-tests.sh   # native handoff, child routing, and live-payload retention (ARM64 only)
 bash tests/wrapper-update-tests.sh   # launcher update, rollback, and preload behavior
 bash tests/installer-smoke-tests.sh  # install-time launch-probe classification
 bash tests/installer-routing-tests.sh # which earlier install is detected, npm removal, stop and restore messages
 bash tests/installer-prompt-tests.sh  # questions, package choices and endings
-bash tests/mutation-check.sh         # proves the tests fail when the code is broken
+bash tests/mutation-check.sh         # proves the tests fail when the code is broken (ARM64 only)
 ```
+
+The two marked ARM64 only compile code that runs only on ARM64, so they need an ARM64 Linux host or Termux. CI runs them on an ARM64 runner; if you can't, say so in your PR. One `mutation-check.sh` case, the launcher restart, can only be checked in Termux, so CI reports it as skipped.
 
 One thing that catches people out: `install.sh` and `migrate.sh` contain four shared sections that must stay byte-identical: native components, the questions and optional packages, release resolution/download/patching, and the wrapper. They are marked with `SYNC:BEGIN` and `SYNC:END`. If you change one, make the same change in the other, or `check-sync.sh` fails the build.
 
@@ -84,7 +86,7 @@ Host regression tests and saved phone captures answer different questions:
 | Native-runtime, wrapper, installer-smoke, installer-routing, installer-prompt, SSRF, and mutation tests under [`tests/`](../tests) | Focused host regression checks with substituted calls or synthetic input; no phone compatibility guarantee. |
 | [`verify-claims.sh`](../tests/verify-claims.sh) | Selected on-device checks that write a result file and may use ADB. It is not read-only and does not test every feature. |
 | [`device-release-runner.sh`](../tests/device-release-runner.sh) | A maintainer operation that installs, migrates, updates, and writes logs. It is not a user health check. |
-| Saved device `.txt` outputs | Historical 2026-05-16 environment and legacy observations, not current release acceptance. |
+| Saved device `.txt` outputs | `verify-claims.sh` runs from 2026-12-13 with the 3.0.0 scripts, not current release acceptance. |
 | [Sensor captures](../tests/results/sensors/README.md) | Dated ADB-shell evidence with its build and identity limits stated. |
 
 The regression tests still have value. Older captures explain past observations; the [device evidence](../docs/device-compatibility.md) records what they establish and what they do not.

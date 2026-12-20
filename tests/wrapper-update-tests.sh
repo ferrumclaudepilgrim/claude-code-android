@@ -48,9 +48,11 @@ printf 'synthetic loader\n' > "$TEST_GLIBC_LD"
 printf 'synthetic libc\n' > "$TEST_PREFIX/glibc/lib/libc.so.6"
 NATIVE_LAUNCHER="$ROOT/native/launcher"
 NATIVE_SHIM="$ROOT/native/execpath.so"
+NATIVE_REDIRECT="$ROOT/native/launcher-redirect.so"
 TERMUX_EXEC="$ROOT/native/termux-exec.so"
 RUNTIME_ID='host-control-flow-fixture-v1'
 printf 'synthetic shim\n' > "$NATIVE_SHIM"
+printf 'synthetic shell redirect\n' > "$NATIVE_REDIRECT"
 printf 'synthetic child interposer\n' > "$TERMUX_EXEC"
 REAL_TIMEOUT="$(command -v timeout)"
 REAL_ENV="$(command -v env)"
@@ -68,6 +70,7 @@ NATIVE
 chmod +x "$NATIVE_LAUNCHER"
 NATIVE_LAUNCHER_SHA256="$(sha256sum "$NATIVE_LAUNCHER" | cut -d' ' -f1)"
 NATIVE_SHIM_SHA256="$(sha256sum "$NATIVE_SHIM" | cut -d' ' -f1)"
+NATIVE_REDIRECT_SHA256="$(sha256sum "$NATIVE_REDIRECT" | cut -d' ' -f1)"
 
 # --- stubs: only the network/device calls are faked; coreutils stay real ---
 BIN="$ROOT/stub-bin"; mkdir -p "$BIN"
@@ -154,8 +157,9 @@ gen_wrapper() {
     | WRAPPER="$wrapper" VERSIONS_DIR="$vdir" GLIBC_LD="$TEST_GLIBC_LD" \
       PATCHELF="$BIN/patchelf" HOME="$wrapper_home" PREFIX="$TEST_PREFIX" \
       LIBC_PATH="$TEST_PREFIX/glibc/lib/libc.so.6" \
-      NATIVE_LAUNCHER="$NATIVE_LAUNCHER" NATIVE_SHIM="$NATIVE_SHIM" \
+      NATIVE_LAUNCHER="$NATIVE_LAUNCHER" NATIVE_SHIM="$NATIVE_SHIM" NATIVE_REDIRECT="$NATIVE_REDIRECT" \
       NATIVE_LAUNCHER_SHA256="$NATIVE_LAUNCHER_SHA256" NATIVE_SHIM_SHA256="$NATIVE_SHIM_SHA256" \
+      NATIVE_REDIRECT_SHA256="$NATIVE_REDIRECT_SHA256" \
       TERMUX_EXEC="$TERMUX_EXEC" RUNTIME_ID="$RUNTIME_ID" CCA_VERSION="$INSTALL_CCA_VERSION" "$BASH_BIN"
   chmod +x "$wrapper"
   # Qualify an old cached fixture before testing an update failure. A bare
@@ -649,6 +653,12 @@ WRAPPER_EXPECT_RC=70 PAYLOAD_CAPTURE="$ROOT/s9-changed.payload" \
   && ok 's9: changed execution component never reaches payload' || no 's9: changed execution component was executed'
 grep -Fq 'components are missing or changed' "$ROOT/s9-changed.err" \
   && ok 's9: component failure gives reinstall guidance' || no 's9: component failure lacks guidance'
+printf 'synthetic shim\n' > "$NATIVE_SHIM"
+printf 'changed component\n' >> "$NATIVE_REDIRECT"
+WRAPPER_EXPECT_RC=70 PAYLOAD_CAPTURE="$ROOT/s9-redirect.payload" \
+  run_wrapper "$W" "$ROOT/s9-redirect.err"
+[ ! -e "$ROOT/s9-redirect.payload" ] \
+  && ok 's9: changed shell redirect never reaches payload' || no 's9: changed shell redirect was executed'
 
 echo
 echo "=================================="

@@ -13,7 +13,8 @@
 #
 # Use this when something is wrong and you want to know which Termux
 # constraint is biting you, or after a fresh install to sanity-check.
-# Safe to run repeatedly; read-only.
+# Safe to run repeatedly. It changes nothing itself, but it runs
+# `claude --version`, which can start the launcher's daily update.
 #
 # Usage:
 #   bash scripts/check-termux-env.sh

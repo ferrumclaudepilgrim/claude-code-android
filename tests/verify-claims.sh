@@ -225,8 +225,8 @@ fi
 # Source: docs/install.md (Uninstalling (Path A) section, which names
 #         $PREFIX/libexec/claude-code-android as what the native install adds)
 # ──────────────────────────────────────────────────────────────
-print_claim 6 "[native] the native runtime (launcher, execpath.so) is present under \$PREFIX/libexec/claude-code-android"
-echo "  Test:  launcher is an executable regular file; execpath.so is a regular file; neither is a symlink"
+print_claim 6 "[native] the native runtime (launcher, execpath.so, launcher-redirect.so) is present under \$PREFIX/libexec/claude-code-android"
+echo "  Test:  launcher is an executable regular file; execpath.so and launcher-redirect.so are regular files; none is a symlink"
 
 NATIVE_RUNTIME_DIR="$PREFIX/libexec/claude-code-android"
 if [ "$IS_NATIVE" != 1 ]; then
@@ -234,8 +234,10 @@ if [ "$IS_NATIVE" != 1 ]; then
 else
     RUNTIME_LAUNCHER="$NATIVE_RUNTIME_DIR/launcher"
     RUNTIME_SHIM="$NATIVE_RUNTIME_DIR/execpath.so"
+    RUNTIME_REDIRECT="$NATIVE_RUNTIME_DIR/launcher-redirect.so"
     if [ -x "$RUNTIME_LAUNCHER" ] && [ -f "$RUNTIME_LAUNCHER" ] && [ ! -L "$RUNTIME_LAUNCHER" ] \
-       && [ -f "$RUNTIME_SHIM" ] && [ ! -L "$RUNTIME_SHIM" ]; then
+       && [ -f "$RUNTIME_SHIM" ] && [ ! -L "$RUNTIME_SHIM" ] \
+       && [ -f "$RUNTIME_REDIRECT" ] && [ ! -L "$RUNTIME_REDIRECT" ]; then
         verdict_pass
     else
         verdict_fail "expected runtime files missing or wrong type under $NATIVE_RUNTIME_DIR"
@@ -267,8 +269,8 @@ fi
 #         settings"); docs/troubleshooting.md (ENOENT/wrapper refresh section:
 #         "sets autoUpdates: false, and adds Termux's execution support")
 # ──────────────────────────────────────────────────────────────
-print_claim 8 "[native] ~/.claude/settings.json has autoUpdates:false and a non-empty env.LD_PRELOAD"
-echo "  Test:  jq reads both fields from ~/.claude/settings.json"
+print_claim 8 "[native] ~/.claude/settings.json has autoUpdates:false and env.LD_PRELOAD = the shell redirect, then Termux's execution support"
+echo "  Test:  jq reads both fields; the first preload entry is launcher-redirect.so and the second is an existing library"
 
 CC_SETTINGS="$HOME/.claude/settings.json"
 if [ "$IS_NATIVE" != 1 ]; then
@@ -279,12 +281,15 @@ elif [ -z "$(command -v jq 2>/dev/null)" ]; then
     verdict_skip "jq not on PATH"
 else
     AUTOUPDATES="$(jq -r '.autoUpdates' "$CC_SETTINGS" 2>/dev/null)"
-    LD_PRELOAD_SET="$(jq -r 'if (.env.LD_PRELOAD // "") == "" then "no" else "yes" end' "$CC_SETTINGS" 2>/dev/null)"
-    echo "  autoUpdates=$AUTOUPDATES  env.LD_PRELOAD set: $LD_PRELOAD_SET"
-    if [ "$AUTOUPDATES" = "false" ] && [ "$LD_PRELOAD_SET" = "yes" ]; then
+    PRELOAD_VALUE="$(jq -r '.env.LD_PRELOAD // ""' "$CC_SETTINGS" 2>/dev/null)"
+    PRELOAD_FIRST="${PRELOAD_VALUE%%:*}"
+    PRELOAD_REST="${PRELOAD_VALUE#*:}"
+    echo "  autoUpdates=$AUTOUPDATES  env.LD_PRELOAD=$PRELOAD_VALUE"
+    if [ "$AUTOUPDATES" = "false" ] && [ "$PRELOAD_FIRST" = "$PREFIX/libexec/claude-code-android/launcher-redirect.so" ] \
+       && [ "$PRELOAD_REST" != "$PRELOAD_VALUE" ] && [ -f "$PRELOAD_REST" ]; then
         verdict_pass
     else
-        verdict_fail "settings.json does not have both autoUpdates:false and a non-empty env.LD_PRELOAD"
+        verdict_fail "settings.json needs autoUpdates:false and env.LD_PRELOAD = launcher-redirect.so, then Termux's execution support; re-run install.sh"
     fi
 fi
 
@@ -467,6 +472,66 @@ if [ -n "$FP" ]; then
     verdict_pass
 else
     verdict_skip "termux-fingerprint not on PATH (termux-api package not installed)"
+fi
+
+# ──────────────────────────────────────────────────────────────
+# CLAIM 17: [native] Claude's search runs on this phone
+# Source: docs/troubleshooting.md (search section). Runs, without a login, the
+# programs Claude starts for search, the way Claude starts them: by the bare
+# binary's path with the tool name as argv0, and with the preload settings.json
+# gives Claude's children. Arguments are Claude Code 2.1.346's. A signed-in
+# session is still the final check.
+# ──────────────────────────────────────────────────────────────
+print_claim 17 "[native] Claude's search runs here: Grep and Glob, the Bash tool's grep and find, and a #!/usr/bin/env script"
+echo "  Test:  run each as Claude starts it, with settings.json's env.LD_PRELOAD, in a scratch folder"
+
+if [ "$IS_NATIVE" != 1 ]; then
+    verdict_skip "native launcher not detected on this device"
+elif [ ! -f "$CC_SETTINGS" ] || [ -z "$(command -v jq 2>/dev/null)" ]; then
+    verdict_skip "settings.json or jq missing"
+elif ! S_DIR="$(mktemp -d "$PREFIX/tmp/cca-search.XXXXXX")" || [ -z "$S_DIR" ]; then
+    verdict_skip "could not create a scratch folder under \$PREFIX/tmp"
+else
+    S_PRELOAD="$(jq -r '.env.LD_PRELOAD // ""' "$CC_SETTINGS" 2>/dev/null)"
+    S_SYSTEM_RG="$(jq -r '.env.USE_BUILTIN_RIPGREP // ""' "$CC_SETTINGS" 2>/dev/null)"
+    S_PAYLOAD="$CC_VERSIONS_DIR/$(cut -f1 "$CC_VERSIONS_DIR/.verified" 2>/dev/null | tail -n 1)"
+    S_BAD=0
+    mkdir -p "$S_DIR/sub"
+    printf 'needle-cca-17\n' > "$S_DIR/hay.txt"
+    printf 'needle-cca-17 again\n' > "$S_DIR/sub/two.md"
+    printf '#!/usr/bin/env bash\necho shebang-ok\n' > "$S_DIR/script.sh"; chmod +x "$S_DIR/script.sh"
+    echo "  payload=$(basename "$S_PAYLOAD")  search=$([ "$S_SYSTEM_RG" = 0 ] && echo "Termux ripgrep" || echo "built-in ripgrep")"
+    s_run() {
+        local label="$1" want="$2" rc; shift 2
+        (cd "$S_DIR" && env LD_PRELOAD="$S_PRELOAD" CC_NATIVE_PAYLOAD="$S_PAYLOAD" CC_NATIVE_STATE="$CC_VERSIONS_DIR" \
+            timeout -s KILL 30 "$@" </dev/null) > "$S_DIR.out" 2>&1
+        rc=$?
+        if [ "$rc" -eq 0 ] && tr '\0' '\n' < "$S_DIR.out" | grep -q -- "$want"; then
+            echo "  ok    $label"
+        else
+            echo "  FAIL  $label (exit $rc): $(tr '\0\n' '  ' < "$S_DIR.out" | cut -c1-160)"
+            S_BAD=1
+        fi
+    }
+    S_IGNORE=(--glob '!.git' --glob '!.svn' --glob '!.hg' --glob '!.bzr' --glob '!.jj' --glob '!.sl')
+    # bash -c 'exec -a NAME BINARY ...' starts the bare binary as Claude's tools do.
+    S_AS='exec -a "$0" "$@"'
+    if [ "$S_SYSTEM_RG" = 0 ]; then
+        s_run "Grep tool (Termux ripgrep)" hay.txt rg --hidden --no-follow "${S_IGNORE[@]}" --max-columns 500 -l --null needle-cca-17 .
+        s_run "Glob tool (Termux ripgrep)" two.md rg --files --null --glob '**/*.{txt,md}' --no-ignore --hidden --sort=modified .
+    else
+        s_run "Grep tool (built-in ripgrep)" hay.txt bash -c "$S_AS" rg "$S_PAYLOAD" --no-config --hidden --no-follow --no-follow-any "${S_IGNORE[@]}" --max-columns 500 -l --null needle-cca-17 .
+        s_run "Glob tool (built-in ripgrep)" two.md bash -c "$S_AS" rg "$S_PAYLOAD" --no-config --hidden --no-follow --no-follow-any --files .
+    fi
+    s_run "Bash tool grep (built-in ugrep)" hay.txt bash -c "$S_AS" ugrep "$S_PAYLOAD" -G --ignore-files --hidden -I -rn needle-cca-17 .
+    s_run "Bash tool find (built-in bfs)" two.md bash -c "$S_AS" bfs "$S_PAYLOAD" . -name '*.md'
+    s_run "#!/usr/bin/env script" shebang-ok "$S_DIR/script.sh"
+    rm -rf "$S_DIR" "$S_DIR.out"
+    if [ "$S_BAD" = 0 ]; then
+        verdict_pass
+    else
+        verdict_fail "a search program failed as Claude starts it; re-run install.sh, then see docs/troubleshooting.md"
+    fi
 fi
 
 # ──────────────────────────────────────────────────────────────
